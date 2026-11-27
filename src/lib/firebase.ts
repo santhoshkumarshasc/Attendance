@@ -14,7 +14,7 @@ googleProvider.setCustomParameters({
 export const youtubeGoogleProvider = new GoogleAuthProvider();
 youtubeGoogleProvider.addScope('https://www.googleapis.com/auth/youtube.readonly');
 youtubeGoogleProvider.setCustomParameters({
-  prompt: 'consent select_account',
+  prompt: 'select_account',
   include_granted_scopes: 'true',
 });
 

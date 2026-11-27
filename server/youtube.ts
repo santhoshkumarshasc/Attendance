@@ -465,7 +465,7 @@ export async function pollYouTubeLiveStatus(forceRefresh = false): Promise<YouTu
         const dmResult = await sendLiveCodeDm(
           { title, youtubeUrl },
           issued.code,
-          process.env.APP_URL || ''
+          process.env.APP_URL || 'https://sodacrafttamilattendance.vercel.app'
         );
         if (dmResult.sent) {
           db.prepare('UPDATE livestreams SET discord_live_notified = 1 WHERE video_id = ?').run(

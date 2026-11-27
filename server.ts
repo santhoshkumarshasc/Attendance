@@ -396,13 +396,21 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
     return;
   }
 
+  let decoded: Awaited<ReturnType<typeof firebaseAdminAuth.verifyIdToken>>;
   try {
-    const decoded = await firebaseAdminAuth.verifyIdToken(token);
-    if (!decoded.email || decoded.email_verified !== true) {
-      res.status(403).json({ error: 'A verified Google email address is required.' });
-      return;
-    }
+    decoded = await firebaseAdminAuth.verifyIdToken(token);
+  } catch (err) {
+    console.error('Firebase ID token verification failed:', err instanceof Error ? err.message : err);
+    res.status(401).json({ error: 'Invalid or expired session. Please sign in again.' });
+    return;
+  }
 
+  if (!decoded.email || decoded.email_verified !== true) {
+    res.status(403).json({ error: 'A verified Google email address is required.' });
+    return;
+  }
+
+  try {
     const uid = decoded.uid;
     const email = decoded.email.toLowerCase();
     const name = (decoded.name || email.split('@')[0] || 'YouTube Viewer').slice(0, 120);
@@ -510,7 +518,8 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
     req.user = user;
     next();
   } catch (error) {
-    res.status(401).json({ error: 'Invalid or expired session. Please sign in again.' });
+    console.error('Auth user sync failed:', error);
+    res.status(500).json({ error: 'Failed to load user profile on server. Please try again.' });
   }
 }
 
@@ -555,9 +564,31 @@ function calculateStreak(userId: string): number {
 const app = express();
 app.set('trust proxy', 1);
 
-app.use((_req, res, next) => {
+const PUBLIC_APP_URL = (process.env.APP_URL || 'https://sodacrafttamilattendance.vercel.app').replace(/\/+$/, '');
+const ALLOWED_CORS_ORIGINS = new Set<string>([
+  'https://sodacrafttamilattendance.vercel.app',
+  PUBLIC_APP_URL,
+  ...(process.env.CORS_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean),
+]);
+
+app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin.replace(/\/+$/, '') : '';
+  if (origin && ALLOWED_CORS_ORIGINS.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+  }
   next();
 });
 
@@ -2364,7 +2395,7 @@ app.post('/api/admin/livestreams/:videoId/code', requireAuth, requireAdmin, asyn
     discordResult = await sendLiveCodeDm(
       { title: stream.title, youtubeUrl: stream.youtube_url },
       issued.code,
-      process.env.APP_URL || ''
+      PUBLIC_APP_URL
     );
     if (discordResult.sent) {
       db.prepare('UPDATE livestreams SET discord_live_notified = 1 WHERE video_id = ?').run(videoId);
@@ -2766,7 +2797,7 @@ app.put('/api/admin/settings', requireAuth, requireAdmin, async (req: AuthedRequ
 });
 
 app.post('/api/admin/discord/test', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
-  const appUrl = process.env.APP_URL || 'https://sodacrafttamil.live';
+  const appUrl = PUBLIC_APP_URL;
   const result = await sendDiscordDm(
     `✅ **SodaCraftTamil Discord DM Connected**\nVerified by ${req.user!.full_name}. When a livestream starts, your live attendance code will be DM'd here automatically.\nPortal: ${appUrl}`
   );
@@ -3351,6 +3382,11 @@ app.delete('/api/admin/pages/:pageId', requireAuth, requireAdmin, (req: AuthedRe
     details: `Deleted custom page "${existing.title}"`,
   });
   res.json({ ok: true });
+});
+
+// Explicit JSON 404 for unknown API endpoints
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
 });
 
 async function startServer() {

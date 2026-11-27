@@ -2,16 +2,18 @@ import { auth } from './firebase';
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  isBackendUnavailable: boolean;
+  constructor(message: string, status: number, isBackendUnavailable = false) {
     super(message);
     this.status = status;
+    this.isBackendUnavailable = isBackendUnavailable;
   }
 }
 
-async function getAuthHeaders(): Promise<Record<string, string>> {
+async function getAuthHeaders(forceRefresh = false): Promise<Record<string, string>> {
   const user = auth.currentUser;
   if (!user) return {};
-  const token = await user.getIdToken();
+  const token = await user.getIdToken(forceRefresh);
   return { Authorization: `Bearer ${token}` };
 }
 
@@ -24,42 +26,71 @@ export async function apiRequest<T>(
   } = {}
 ): Promise<T> {
   const { method = 'GET', body, requireAuth = false } = options;
-  const headers: Record<string, string> = {};
 
-  if (body !== undefined) {
-    headers['Content-Type'] = 'application/json';
+  const execute = async (forceRefreshToken: boolean): Promise<Response> => {
+    const headers: Record<string, string> = {};
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
+    if (requireAuth || auth.currentUser) {
+      const authHeaders = await getAuthHeaders(forceRefreshToken);
+      Object.assign(headers, authHeaders);
+    }
+
+    try {
+      return await fetch(url, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+    } catch {
+      throw new ApiError('Unable to reach the server. Please check your connection and try again.', 0, true);
+    }
+  };
+
+  let res = await execute(false);
+
+  // Automatically retry once with a freshly refreshed Firebase ID token on 401
+  if (res.status === 401 && auth.currentUser) {
+    res = await execute(true);
   }
-
-  if (requireAuth || auth.currentUser) {
-    const authHeaders = await getAuthHeaders();
-    Object.assign(headers, authHeaders);
-  }
-
-  const res = await fetch(url, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
 
   const contentType = res.headers.get('content-type') || '';
   if (!res.ok) {
-    let errorMessage = `Request failed (${res.status})`;
+    let errorMessage = '';
     if (contentType.includes('application/json')) {
       const data = await res.json().catch(() => null);
-      if (data?.error) errorMessage = data.error;
+      if (data?.error) errorMessage = String(data.error);
     }
-    throw new ApiError(errorMessage, res.status);
+    const isHtmlOrMissingBackend =
+      !contentType.includes('application/json') && (res.status === 404 || res.status === 502 || res.status === 503);
+
+    if (!errorMessage) {
+      errorMessage = isHtmlOrMissingBackend
+        ? `Backend API endpoint is unavailable (${res.status}).`
+        : `Request failed (${res.status})`;
+    }
+    throw new ApiError(errorMessage, res.status, isHtmlOrMissingBackend);
   }
 
   if (contentType.includes('application/json')) {
     return (await res.json()) as T;
   }
+
+  if (url.startsWith('/api/') && contentType.includes('text/html')) {
+    throw new ApiError('Backend API endpoint is unavailable.', 404, true);
+  }
+
   return (await res.text()) as unknown as T;
 }
 
 export async function downloadAuthenticatedCsv(url: string, filename: string): Promise<void> {
-  const authHeaders = await getAuthHeaders();
-  const res = await fetch(url, { headers: authHeaders });
+  let authHeaders = await getAuthHeaders(false);
+  let res = await fetch(url, { headers: authHeaders });
+  if (res.status === 401 && auth.currentUser) {
+    authHeaders = await getAuthHeaders(true);
+    res = await fetch(url, { headers: authHeaders });
+  }
   if (!res.ok) {
     throw new Error('Failed to export CSV report.');
   }
