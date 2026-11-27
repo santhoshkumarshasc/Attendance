@@ -75,7 +75,7 @@ export function YouTubeOnboardingModal() {
           </div>
 
           <p className="text-xs text-[#6E1420]/85 leading-relaxed">
-            Enter your YouTube <strong className="text-[#2B0B10]">@handle</strong> or channel link to pull your official YouTube profile photo, channel name, and unlock the <strong className="text-[#7C1826]">Channel Verified</strong> badge.
+            Enter your YouTube <strong className="text-[#2B0B10]">@handle</strong> or channel link once to automatically sync your YouTube profile photo, channel name, and unlock the <strong className="text-[#7C1826]">Channel Verified</strong> badge. Once linked, the channel handle option is locked.
           </p>
 
           <div>
@@ -119,7 +119,7 @@ export function YouTubeOnboardingModal() {
               className="btn-smooth inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#7C1826] text-white hover:bg-[#6E1420] disabled:opacity-50 text-xs font-bold uppercase tracking-wider cursor-pointer"
             >
               <Youtube className="w-4 h-4" />
-              <span>{authBusy ? 'Linking...' : 'Link YouTube Profile'}</span>
+              <span>{authBusy ? 'Syncing...' : 'Sync Profile from YouTube'}</span>
             </button>
           </div>
         </form>

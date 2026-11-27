@@ -11,6 +11,7 @@ import { auth, googleProvider } from '../lib/firebase';
 import {
   getOrCreateCurrentUser,
   linkYouTubeChannelInFirestore,
+  syncLinkedYouTubeProfileInFirestore,
   updateCurrentUserProfile,
   type ProfileCustomizationPayload,
 } from '../lib/firebaseBackend';
@@ -31,6 +32,7 @@ interface AuthContextValue {
   signInWithGoogle: (onNavigate?: (page: AppPage) => void) => Promise<void>;
   signInWithGoogleRedirect: () => Promise<void>;
   linkYouTubeChannel: (channelInput: string) => Promise<{ connected: boolean; message?: string }>;
+  syncYouTubeProfile: () => Promise<{ connected: boolean; message?: string }>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<AppUser | null>;
   updateProfile: (input: ProfileCustomizationInput) => Promise<AppUser>;
@@ -204,6 +206,23 @@ export function AuthProvider({
     }
   }, []);
 
+  const syncYouTubeProfile = useCallback(async () => {
+    setAuthError(null);
+    setAuthBusy(true);
+    try {
+      const res = await syncLinkedYouTubeProfileInFirestore();
+      setUser(res.user);
+      return { connected: res.connected, message: res.message };
+    } catch (err) {
+      return {
+        connected: false,
+        message: err instanceof Error ? err.message : 'Unable to sync profile from YouTube.',
+      };
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
   const logout = useCallback(async () => {
     setNeedsYouTubePrompt(false);
     setAuthError(null);
@@ -235,6 +254,7 @@ export function AuthProvider({
         signInWithGoogle,
         signInWithGoogleRedirect,
         linkYouTubeChannel,
+        syncYouTubeProfile,
         logout,
         refreshProfile: () => loadFirebaseUser(true),
         updateProfile,

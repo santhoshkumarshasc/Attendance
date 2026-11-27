@@ -688,35 +688,95 @@ export async function updateCurrentUserProfile(input: ProfileCustomizationPayloa
   return { user: updated, message: 'Profile saved to Firebase.' };
 }
 
-export async function linkYouTubeChannelInFirestore(channelInput: string): Promise<{
-  connected: boolean;
-  message: string;
-  user: AppUser;
-}> {
-  const current = requireSignedInUser();
-  const uid = current.uid;
-  const raw = channelInput.trim();
+async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 6000): Promise<T | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isRealYouTubeAvatarUrl(url: unknown): url is string {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed.startsWith('https://')) return false;
+  return (
+    trimmed.includes('yt3.googleusercontent.com/') ||
+    trimmed.includes('yt3.ggpht.com/') ||
+    trimmed.includes('lh3.googleusercontent.com/')
+  );
+}
+
+interface ResolvedYouTubeProfile {
+  channelId: string;
+  channelTitle: string;
+  handle: string;
+  channelUrl: string;
+  avatar: string;
+  avatarSynced: boolean;
+}
+
+async function resolvePublicYouTubeProfile(
+  channelInput: string,
+  fallbackName: string,
+  fallbackAvatar: string
+): Promise<ResolvedYouTubeProfile> {
+  let raw = channelInput.trim();
   if (!raw) {
     throw new Error('Please enter your YouTube @handle or channel URL.');
+  }
+
+  let resolvedTitle = '';
+
+  // Support pasting a YouTube video / live / shorts URL by resolving author via CORS-enabled noembed
+  const isVideoUrl =
+    /^https?:\/\/(www\.|m\.)?(youtube\.com\/(watch\?|live\/|shorts\/)|youtu\.be\/)/i.test(raw);
+  if (isVideoUrl) {
+    const embed = await fetchJsonWithTimeout<{ author_name?: string; author_url?: string }>(
+      `https://noembed.com/embed?url=${encodeURIComponent(raw)}`
+    );
+    if (embed?.author_url) {
+      raw = embed.author_url.trim();
+      if (embed.author_name?.trim()) {
+        resolvedTitle = embed.author_name.trim();
+      }
+    } else {
+      throw new Error(
+        'Could not read the channel from that video link. Please enter your YouTube @handle or channel URL instead.'
+      );
+    }
   }
 
   let handle = '';
   let channelId = '';
   let channelUrl = '';
-  let channelTitle = '';
+  let channelTitle = resolvedTitle;
+  let avatarLookupKey = '';
 
-  const cleaned = raw.replace(/^https?:\/\/(www\.|m\.)?youtube\.com\//i, '').replace(/\/+$/, '');
+  const cleaned = raw
+    .replace(/^https?:\/\/(www\.|m\.)?youtube\.com\//i, '')
+    .replace(/\/+$/, '');
 
   if (/^UC[a-zA-Z0-9_-]{20,}$/.test(cleaned)) {
     channelId = cleaned;
     channelUrl = `https://www.youtube.com/channel/${channelId}`;
-    channelTitle = current.displayName || channelId;
+    avatarLookupKey = channelId;
   } else if (/^channel\/(UC[a-zA-Z0-9_-]{20,})/i.test(cleaned)) {
     channelId = cleaned.match(/^channel\/(UC[a-zA-Z0-9_-]{20,})/i)![1];
     channelUrl = `https://www.youtube.com/channel/${channelId}`;
-    channelTitle = current.displayName || channelId;
+    avatarLookupKey = channelId;
   } else {
-    const rawHandle = cleaned.replace(/^@/, '').replace(/^(c|user)\//i, '').split(/[/?#]/)[0].trim();
+    const rawHandle = cleaned
+      .replace(/^@/, '')
+      .replace(/^(c|user)\//i, '')
+      .split(/[/?#]/)[0]
+      .trim();
     const safeHandle = rawHandle.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 60);
     if (!safeHandle || safeHandle.length < 2) {
       throw new Error('Please enter a valid YouTube @handle (e.g. @YourChannel) or channel URL.');
@@ -724,25 +784,86 @@ export async function linkYouTubeChannelInFirestore(channelInput: string): Promi
     handle = `@${safeHandle}`;
     channelId = `yt_${safeHandle.toLowerCase()}`;
     channelUrl = `https://www.youtube.com/${handle}`;
-    channelTitle = safeHandle;
+    if (!channelTitle) {
+      channelTitle = safeHandle;
+    }
+    avatarLookupKey = safeHandle;
   }
 
-  const existingUser = await getOrCreateCurrentUser();
-  const avatar = existingUser.photoUrl || (current.photoURL || '').slice(0, 1024);
+  // Fetch official YouTube channel avatar (yt3.googleusercontent.com) and channel title in parallel
+  const [unavatarData, rssData] = await Promise.all([
+    avatarLookupKey
+      ? fetchJsonWithTimeout<{ url?: string }>(
+          `https://unavatar.io/youtube/${encodeURIComponent(avatarLookupKey)}?json`
+        )
+      : Promise.resolve(null),
+    channelId.startsWith('UC')
+      ? fetchJsonWithTimeout<{ status?: string; feed?: { title?: string; author?: string } }>(
+          `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(
+            `https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`
+          )}`
+        )
+      : Promise.resolve(null),
+  ]);
 
-  const ytFields = {
-    youtubeChannelId: channelId.slice(0, 128),
-    youtubeChannelTitle: channelTitle.slice(0, 120),
-    youtubeChannelHandle: handle.slice(0, 80),
-    youtubeChannelAvatar: avatar.slice(0, 1024),
-    youtubeChannelUrl: channelUrl.slice(0, 512),
+  if (rssData?.status === 'ok' && rssData.feed?.title?.trim()) {
+    channelTitle = rssData.feed.title.trim();
+  }
+
+  if (!channelTitle) {
+    channelTitle = fallbackName || handle.replace(/^@/, '') || channelId;
+  }
+
+  const avatarSynced = isRealYouTubeAvatarUrl(unavatarData?.url);
+  const avatar = avatarSynced ? unavatarData!.url!.trim() : fallbackAvatar;
+
+  return {
+    channelId: channelId.slice(0, 128),
+    channelTitle: clampString(channelTitle, 120) || 'Member',
+    handle: handle.slice(0, 80),
+    channelUrl: channelUrl.slice(0, 512),
+    avatar: clampString(avatar, 1024),
+    avatarSynced,
+  };
+}
+
+export async function linkYouTubeChannelInFirestore(channelInput: string): Promise<{
+  connected: boolean;
+  message: string;
+  user: AppUser;
+}> {
+  const current = requireSignedInUser();
+  const uid = current.uid;
+  const existingUser = await getOrCreateCurrentUser();
+
+  if (existingUser.youtubeChannelId) {
+    throw new Error(
+      'Your YouTube channel is already linked and locked. Use "Sync Profile from YouTube" to refresh your YouTube photo and name, or ask an admin to unlink it.'
+    );
+  }
+
+  const fallbackAvatar = existingUser.photoUrl || (current.photoURL || '').slice(0, 1024);
+  const resolved = await resolvePublicYouTubeProfile(
+    channelInput,
+    existingUser.fullName || current.displayName || 'Member',
+    fallbackAvatar
+  );
+
+  const syncedFields = {
+    fullName: resolved.channelTitle,
+    photoUrl: resolved.avatar,
+    youtubeChannelId: resolved.channelId,
+    youtubeChannelTitle: resolved.channelTitle,
+    youtubeChannelHandle: resolved.handle,
+    youtubeChannelAvatar: resolved.avatar,
+    youtubeChannelUrl: resolved.channelUrl,
     youtubeSubscriberCount: existingUser.youtubeSubscriberCount || 0,
     updatedAt: serverTimestamp(),
   };
 
   const batch = writeBatch(db);
-  batch.update(doc(db, 'user_profiles', uid), ytFields);
-  batch.update(doc(db, 'public_profiles', uid), ytFields);
+  batch.update(doc(db, 'user_profiles', uid), syncedFields);
+  batch.update(doc(db, 'public_profiles', uid), syncedFields);
 
   try {
     await batch.commit();
@@ -753,7 +874,66 @@ export async function linkYouTubeChannelInFirestore(channelInput: string): Promi
   const refreshed = await getOrCreateCurrentUser();
   return {
     connected: true,
-    message: `Linked YouTube channel ${handle || channelTitle} to your Firebase profile!`,
+    message: resolved.avatarSynced
+      ? `Synced your profile name & photo from YouTube (${resolved.handle || resolved.channelTitle})!`
+      : `Linked YouTube channel ${resolved.handle || resolved.channelTitle} and synced your profile name!`,
+    user: refreshed,
+  };
+}
+
+export async function syncLinkedYouTubeProfileInFirestore(): Promise<{
+  connected: boolean;
+  message: string;
+  user: AppUser;
+}> {
+  const current = requireSignedInUser();
+  const uid = current.uid;
+  const existingUser = await getOrCreateCurrentUser();
+
+  if (!existingUser.youtubeChannelId) {
+    throw new Error('Enter your YouTube @handle or channel URL first to link your profile.');
+  }
+
+  const lockedTarget =
+    existingUser.youtubeChannelUrl ||
+    existingUser.youtubeChannelHandle ||
+    existingUser.youtubeChannelId;
+  const fallbackAvatar =
+    existingUser.youtubeChannelAvatar ||
+    existingUser.photoUrl ||
+    (current.photoURL || '').slice(0, 1024);
+
+  const resolved = await resolvePublicYouTubeProfile(
+    lockedTarget,
+    existingUser.youtubeChannelTitle || existingUser.fullName || current.displayName || 'Member',
+    fallbackAvatar
+  );
+
+  // Keep youtubeChannelId / youtubeChannelHandle / youtubeChannelUrl strictly unchanged (locked)
+  const syncPatch = {
+    fullName: resolved.channelTitle,
+    photoUrl: resolved.avatar,
+    youtubeChannelTitle: resolved.channelTitle,
+    youtubeChannelAvatar: resolved.avatar,
+    updatedAt: serverTimestamp(),
+  };
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'user_profiles', uid), syncPatch);
+  batch.update(doc(db, 'public_profiles', uid), syncPatch);
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `user_profiles/${uid}`);
+  }
+
+  const refreshed = await getOrCreateCurrentUser();
+  return {
+    connected: true,
+    message: resolved.avatarSynced
+      ? `Profile photo & name synced from YouTube (${existingUser.youtubeChannelHandle || resolved.channelTitle})!`
+      : `Profile synced from YouTube (${existingUser.youtubeChannelHandle || resolved.channelTitle}).`,
     user: refreshed,
   };
 }
@@ -1513,6 +1693,7 @@ export async function adminUpdateUser(
     registerNumber?: string;
     status?: UserStatus;
     role?: UserRole;
+    unlinkYouTube?: boolean;
   }
 ): Promise<{ user: AppUser }> {
   await requireAdminActor();
@@ -1558,6 +1739,18 @@ export async function adminUpdateUser(
   }
   if (patch.role !== undefined) {
     profileUpdates.role = patch.role;
+  }
+  if (patch.unlinkYouTube) {
+    const clearedYt = {
+      youtubeChannelId: '',
+      youtubeChannelTitle: '',
+      youtubeChannelHandle: '',
+      youtubeChannelAvatar: '',
+      youtubeChannelUrl: '',
+      youtubeSubscriberCount: 0,
+    };
+    Object.assign(profileUpdates, clearedYt);
+    Object.assign(publicUpdates, clearedYt);
   }
 
   const batch = writeBatch(db);

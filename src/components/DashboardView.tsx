@@ -185,6 +185,7 @@ export function DashboardView({
     refreshProfile,
     updateProfile,
     linkYouTubeChannel,
+    syncYouTubeProfile,
     signInWithGoogle,
     authBusy,
   } = useAuth();
@@ -515,11 +516,10 @@ export function DashboardView({
 
   const handleRefreshOrFocusYouTube = async () => {
     setYtSyncStatus(null);
-    const existingTarget = profile.youtubeChannelHandle || profile.youtubeChannelId;
-    if (existingTarget) {
-      const res = await linkYouTubeChannel(existingTarget);
+    if (profile.youtubeChannelId) {
+      const res = await syncYouTubeProfile();
       if (res.connected) {
-        setYtSyncStatus({ type: 'success', text: res.message || 'YouTube channel profile refreshed.' });
+        setYtSyncStatus({ type: 'success', text: res.message || 'Profile synced from YouTube!' });
         loadDashboard();
       } else if (res.message) {
         setYtSyncStatus({ type: 'error', text: res.message });
@@ -532,12 +532,12 @@ export function DashboardView({
 
   const handleLinkYouTubeByHandle = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ytChannelInput.trim()) return;
+    if (!ytChannelInput.trim() || profile.youtubeChannelId) return;
     setYtSyncStatus(null);
     const res = await linkYouTubeChannel(ytChannelInput.trim());
     if (res.connected) {
       setYtChannelInput('');
-      setYtSyncStatus({ type: 'success', text: res.message || 'YouTube channel linked!' });
+      setYtSyncStatus({ type: 'success', text: res.message || 'Profile synced from YouTube!' });
       loadDashboard();
     } else if (res.message) {
       setYtSyncStatus({ type: 'error', text: res.message });
@@ -779,7 +779,7 @@ export function DashboardView({
               ) : (
                 <span className="inline-flex items-center gap-1.5">
                   <Youtube className="w-3.5 h-3.5 text-red-500" />
-                  <span>No YouTube channel synced from this Google account yet</span>
+                  <span>No YouTube channel linked yet</span>
                 </span>
               )}
             </div>
@@ -798,7 +798,7 @@ export function DashboardView({
             className={`btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-bold uppercase tracking-wider cursor-pointer transition-colors disabled:opacity-60 ${themeStyle.secondaryBtn}`}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${authBusy ? 'animate-spin' : ''}`} />
-            <span>{profile.youtubeChannelId ? 'Refresh YouTube' : 'Link YouTube'}</span>
+            <span>{profile.youtubeChannelId ? 'Sync from YouTube' : 'Link YouTube'}</span>
           </button>
           <button
             type="button"
@@ -907,8 +907,9 @@ export function DashboardView({
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-[#6E1420]/75 tabular-nums">
-                    Channel ID: <span className="font-mono">{profile.youtubeChannelId}</span>
+                  <p className="text-xs text-[#6E1420]/75 tabular-nums flex flex-wrap items-center gap-1.5">
+                    <Lock className="w-3 h-3 text-[#7C1826] shrink-0" />
+                    <span>Channel linked &amp; locked</span>
                     {typeof profile.youtubeSubscriberCount === 'number' &&
                       profile.youtubeSubscriberCount > 0 &&
                       ` · ${profile.youtubeSubscriberCount.toLocaleString()} subscribers`}
@@ -920,7 +921,7 @@ export function DashboardView({
                     No YouTube Channel Linked Yet
                   </h2>
                   <p className="text-xs text-[#6E1420]/75">
-                    Enter your YouTube @handle or channel URL below, or sync via Google.
+                    Enter your YouTube @handle or channel link below to sync your profile photo and name from YouTube. Once linked, this input option is removed.
                   </p>
                 </>
               )}
@@ -944,33 +945,35 @@ export function DashboardView({
                 type="button"
                 disabled={authBusy}
                 onClick={() => void handleRefreshOrFocusYouTube()}
-                className="btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#7C1826]/25 bg-[#FDF4F4] text-[#6E1420] text-xs font-bold uppercase tracking-wider hover:bg-white disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                className="btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#7C1826] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] disabled:opacity-60 whitespace-nowrap cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${authBusy ? 'animate-spin' : ''}`} />
-                <span>Refresh Profile</span>
+                <span>{authBusy ? 'Syncing...' : 'Sync Profile from YouTube'}</span>
               </button>
             )}
           </div>
         </div>
 
-        <form onSubmit={handleLinkYouTubeByHandle} className="flex flex-col sm:flex-row gap-2.5 pt-2 border-t border-[#7C1826]/10">
-          <input
-            ref={ytInputRef}
-            type="text"
-            placeholder="Paste YouTube @handle (e.g. @SodaCraftTamil) or Channel URL..."
-            value={ytChannelInput}
-            onChange={(e) => setYtChannelInput(e.target.value)}
-            className="flex-1 px-4 py-2.5 rounded-xl border border-[#7C1826]/20 bg-[#FDF4F4] text-xs text-[#2B0B10] placeholder:text-[#6E1420]/45 focus:outline-none focus:border-[#7C1826]"
-          />
-          <button
-            type="submit"
-            disabled={authBusy || !ytChannelInput.trim()}
-            className="btn-smooth inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#7C1826] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Youtube className="w-3.5 h-3.5" />
-            <span>{profile.youtubeChannelId ? 'Update Channel' : 'Link YouTube Channel'}</span>
-          </button>
-        </form>
+        {!profile.youtubeChannelId && (
+          <form onSubmit={handleLinkYouTubeByHandle} className="flex flex-col sm:flex-row gap-2.5 pt-2 border-t border-[#7C1826]/10">
+            <input
+              ref={ytInputRef}
+              type="text"
+              placeholder="Enter YouTube @handle (e.g. @SodaCraftTamil) or Channel URL..."
+              value={ytChannelInput}
+              onChange={(e) => setYtChannelInput(e.target.value)}
+              className="flex-1 px-4 py-2.5 rounded-xl border border-[#7C1826]/20 bg-[#FDF4F4] text-xs text-[#2B0B10] placeholder:text-[#6E1420]/45 focus:outline-none focus:border-[#7C1826]"
+            />
+            <button
+              type="submit"
+              disabled={authBusy || !ytChannelInput.trim()}
+              className="btn-smooth inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#7C1826] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Youtube className="w-3.5 h-3.5" />
+              <span>{authBusy ? 'Syncing...' : 'Sync Profile from YouTube'}</span>
+            </button>
+          </form>
+        )}
       </div>
 
       {/* Profile Customization Modal */}
@@ -1161,6 +1164,19 @@ export function DashboardView({
                           className="hidden"
                         />
                       </label>
+                      {profile.youtubeChannelAvatar && (
+                        <button
+                          type="button"
+                          onClick={() => setEditPhotoUrl(profile.youtubeChannelAvatar || '')}
+                          className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+                            editPhotoUrl === profile.youtubeChannelAvatar
+                              ? 'bg-[#7C1826] text-white border-[#7C1826]'
+                              : 'bg-[#FDF4F4] text-[#6E1420] border-[#7C1826]/20 hover:border-[#7C1826]'
+                          }`}
+                        >
+                          YouTube Photo
+                        </button>
+                      )}
                       {googlePhotoPreset && (
                         <button
                           type="button"

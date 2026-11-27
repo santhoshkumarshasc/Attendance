@@ -3158,12 +3158,40 @@ export function AdminDashboardView({
               Unique per member (letters, numbers, -, _, .). Leave blank to clear.
             </p>
 
-            <div className="rounded-xl bg-[#FDF4F4] border border-[#7C1826]/15 p-3 text-xs space-y-1">
-              <p className="font-bold uppercase text-[#7C1826]">Linked YouTube Channel</p>
-              <p className="text-[#2B0B10] font-semibold">
-                {editingUser.youtubeChannelTitle || 'Not connected'}
-                {editingUser.youtubeChannelHandle ? ` (${editingUser.youtubeChannelHandle})` : ''}
-              </p>
+            <div className="rounded-xl bg-[#FDF4F4] border border-[#7C1826]/15 p-3 text-xs flex items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <p className="font-bold uppercase text-[#7C1826]">Linked YouTube Channel</p>
+                <p className="text-[#2B0B10] font-semibold truncate">
+                  {editingUser.youtubeChannelTitle || 'Not connected'}
+                  {editingUser.youtubeChannelHandle ? ` (${editingUser.youtubeChannelHandle})` : ''}
+                </p>
+              </div>
+              {editingUser.youtubeChannelId && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      const updated = await apiRequest<{ user: AppUser }>(`/api/admin/users/${editingUser.id}`, {
+                        method: 'PATCH',
+                        requireAuth: true,
+                        body: { unlinkYouTube: true },
+                      });
+                      setEditingUser(updated.user);
+                      await Promise.all([loadUsers(), loadOverview()]);
+                      showNotice('success', 'Member YouTube channel unlinked. They can enter a new handle now.');
+                    } catch (err) {
+                      showNotice('error', err instanceof Error ? err.message : 'Failed to unlink YouTube channel.');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg border border-[#7C1826]/25 bg-white text-[#7C1826] hover:bg-[#7C1826] hover:text-white text-[11px] font-bold uppercase shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  Unlink
+                </button>
+              )}
             </div>
 
             <div>

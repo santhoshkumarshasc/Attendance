@@ -43,6 +43,7 @@ import {
   linkYouTubeChannelInFirestore,
   listLivestreams,
   markAttendanceWithCode,
+  syncLinkedYouTubeProfileInFirestore,
   triggerCsvDownload,
   updateCurrentUserProfile,
   voteOnCommunityPoll,
@@ -101,6 +102,9 @@ export async function apiRequest<T>(
     }
     if (path === '/api/auth/youtube-link' && method === 'POST') {
       return (await linkYouTubeChannelInFirestore(String(body.channel || ''))) as unknown as T;
+    }
+    if (path === '/api/auth/youtube-sync' && method === 'POST') {
+      return (await syncLinkedYouTubeProfileInFirestore()) as unknown as T;
     }
     if (path === '/api/profile' && method === 'PATCH') {
       return (await updateCurrentUserProfile(body)) as unknown as T;

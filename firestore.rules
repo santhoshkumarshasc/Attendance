@@ -60,6 +60,17 @@ service cloud.firestore {
       return !(key in data) || ((data[key] is int || data[key] is float) && data[key] >= 0);
     }
 
+    // One-Time YouTube Channel Link Lock: once linked, owner cannot change channel ID, handle, or URL (Admin can still reset/edit)
+    function isYouTubeLinkUnchangedOrFirstLink(existingData, incomingData) {
+      return !('youtubeChannelId' in existingData)
+        || existingData.youtubeChannelId == ''
+        || (
+          incomingData.youtubeChannelId == existingData.youtubeChannelId
+          && (!('youtubeChannelHandle' in existingData) || incomingData.youtubeChannelHandle == existingData.youtubeChannelHandle)
+          && (!('youtubeChannelUrl' in existingData) || incomingData.youtubeChannelUrl == existingData.youtubeChannelUrl)
+        );
+    }
+
     // Validation Blueprint: UserProfile
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
@@ -412,9 +423,10 @@ service cloud.firestore {
         && (
           // Tier 1: Admin full update
           isAdmin()
-          // Tier 2A: Owner Profile & YouTube Customization (cannot change role, status, rollNumber, registerNumber, points, streamsAttended)
+          // Tier 2A: Owner Profile & YouTube Customization (cannot change role, status, rollNumber, registerNumber, points, streamsAttended; YouTube link locked once set)
           || (
             isOwner(userId)
+            && isYouTubeLinkUnchangedOrFirstLink(existing(), incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'photoUrl', 'bio', 'gamingHandle', 'favoriteGame', 'squadTag', 'discordTag',
               'cardTheme', 'accentColor', 'avatarFrame', 'showHandlePublic', 'showGamePublic',
@@ -470,9 +482,10 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin()
-          // Owner Profile & YouTube Customization Sync
+          // Owner Profile & YouTube Customization Sync (YouTube link locked once set)
           || (
             isOwner(userId)
+            && isYouTubeLinkUnchangedOrFirstLink(existing(), incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'photoUrl', 'bio', 'gamingHandle', 'favoriteGame', 'squadTag',
               'cardTheme', 'accentColor', 'avatarFrame',
