@@ -1,0 +1,8 @@
+{
+  "name": "SodaCraftTamil Live Attendance",
+  "description": "Official YouTube livestream attendance platform for the SodaCraftTamil gaming community with Google login, live stream detection, attendance verification, leaderboard, and admin management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,243 @@
+export type UserStatus = 'unregistered' | 'pending' | 'approved' | 'rejected' | 'suspended';
+export type UserRole = 'member' | 'admin';
+
+export type ProfileCardTheme = 'white' | 'black' | 'red';
+export type ProfileAccentColor = 'red' | 'gold' | 'emerald' | 'cyan' | 'violet';
+export type ProfileAvatarFrame = 'none' | 'accent' | 'gold' | 'glow';
+
+export interface AppUser {
+  id: string;
+  fullName: string;
+  email: string;
+  photoUrl: string;
+  registerNumber: string | null;
+  rollNumber: string | null;
+  status: UserStatus;
+  role: UserRole;
+  points: number;
+  bio: string;
+  gamingHandle: string;
+  favoriteGame: string;
+  squadTag: string;
+  discordTag: string;
+  cardTheme: ProfileCardTheme;
+  accentColor: ProfileAccentColor;
+  avatarFrame: ProfileAvatarFrame;
+  showHandlePublic: boolean;
+  showGamePublic: boolean;
+  registeredAt: string | null;
+  createdAt: string;
+}
+
+export interface LiveStream {
+  videoId: string;
+  title: string;
+  thumbnailUrl: string;
+  channelId?: string;
+  channelName: string;
+  channelLogo?: string;
+  youtubeUrl: string;
+  startedAt: string;
+  endedAt: string | null;
+  status: 'live' | 'ended';
+  attendanceOpen: boolean;
+  concurrentViewers?: number;
+  attendanceCount?: number;
+}
+
+export interface UpcomingStream {
+  videoId: string;
+  title: string;
+  thumbnailUrl: string;
+  youtubeUrl: string;
+  scheduledStartTime: string | null;
+}
+
+export interface ChannelInfo {
+  channelId: string;
+  channelHandle: string;
+  channelName: string;
+  channelLogo: string;
+  channelUrl: string;
+}
+
+export interface LiveStatusResponse {
+  configured: boolean;
+  error: string | null;
+  lastCheckedAt: string;
+  channelInfo: ChannelInfo;
+  liveStream: LiveStream | null;
+  upcomingStreams: UpcomingStream[];
+  currentAttendanceCount: number;
+  activeCodeExpiresAt: string | null;
+  communityStats: {
+    registeredMembers: number;
+    livestreamsTracked: number;
+    totalAttendanceMarked: number;
+  };
+}
+
+export interface RankTierInfo {
+  name: string;
+  currentPoints: number;
+  nextTierName: string | null;
+  nextTierPoints: number | null;
+  progressPercent: number;
+}
+
+export interface AchievementBadge {
+  id: string;
+  label: string;
+  description: string;
+  unlocked: boolean;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  memberId: string;
+  fullName: string;
+  gamingHandle?: string;
+  favoriteGame?: string;
+  squadTag?: string;
+  bio?: string;
+  cardTheme?: ProfileCardTheme;
+  accentColor?: ProfileAccentColor;
+  avatarFrame?: ProfileAvatarFrame;
+  rankTier?: string;
+  photoUrl: string;
+  streamsAttended: number;
+  points: number;
+}
+
+export interface AttendanceRecord {
+  serialNumber?: number;
+  id: number;
+  videoId: string;
+  title: string;
+  streamDate: string;
+  markedAt: string;
+  pointsAwarded: number;
+  source: 'code' | 'manual';
+  status?: string;
+  youtubeUrl: string;
+  thumbnailUrl?: string;
+}
+
+export interface DashboardResponse {
+  user: AppUser;
+  stats: {
+    totalAttended: number;
+    totalPoints: number;
+    streak: number;
+    attendancePercentage: number;
+  };
+  rankTier: RankTierInfo;
+  achievements: AchievementBadge[];
+  alreadyMarkedCurrent: boolean;
+  recentActivity: AttendanceRecord[];
+}
+
+export interface CommunityNotice {
+  id: number;
+  title: string;
+  category: 'Event' | 'Schedule' | 'Giveaway' | 'Update';
+  body: string;
+  eventDate: string | null;
+  isPinned: boolean;
+  createdAt: string;
+}
+
+export interface CommunityPollOption {
+  index: number;
+  label: string;
+  votes: number;
+}
+
+export interface CommunityPoll {
+  id: number;
+  question: string;
+  options: CommunityPollOption[];
+  totalVotes: number;
+  isOpen: boolean;
+  myVote: number | null;
+  createdAt: string;
+}
+
+export interface PublicRosterMember {
+  memberId: string;
+  fullName: string;
+  photoUrl: string;
+  gamingHandle: string;
+  favoriteGame: string;
+  squadTag: string;
+  bio: string;
+  cardTheme: ProfileCardTheme;
+  accentColor: ProfileAccentColor;
+  avatarFrame: ProfileAvatarFrame;
+  points: number;
+  streamsAttended: number;
+  rankTier: string;
+}
+
+export interface CommunityHubResponse {
+  notices: CommunityNotice[];
+  polls: CommunityPoll[];
+  roster: PublicRosterMember[];
+}
+
+export interface AdminOverviewResponse {
+  stats: {
+    totalUsers: number;
+    pendingUsers: number;
+    totalLivestreams: number;
+    totalAttendance: number;
+    currentAttendanceCount: number;
+  };
+  activeStream: LiveStream | null;
+  activeCodeMeta: {
+    codeHint: string;
+    expiresAt: string | null;
+    isActive: boolean;
+  } | null;
+  recentRegistrations: AppUser[];
+  integrations: {
+    youtubeConfigured: boolean;
+    discordConfigured: boolean;
+  };
+}
+
+export interface AdminAttendanceRow {
+  id: number;
+  userId: string;
+  videoId: string;
+  fullName: string;
+  email: string;
+  registerNumber: string | null;
+  rollNumber: string | null;
+  streamTitle: string;
+  streamDate: string;
+  pointsAwarded: number;
+  source: 'code' | 'manual';
+  markedAt: string;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  actorEmail: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  details: string;
+  createdAt: string;
+}
+
+export type AppPage =
+  | 'home'
+  | 'live'
+  | 'leaderboard'
+  | 'community'
+  | 'about'
+  | 'register'
+  | 'dashboard'
+  | 'history'
+  | 'admin';
