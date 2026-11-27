@@ -1,11 +1,51 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  initializeAuth,
+  setPersistence,
+  type Auth,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
+
+// Prioritize browser storage persistence (localStorage -> sessionStorage -> IndexedDB)
+// so auth sessions survive reloads, tab switches, and iframes without unexpected auto sign-out.
+function createPersistentAuth(): Auth {
+  try {
+    return initializeAuth(app, {
+      persistence: [
+        browserLocalPersistence,
+        browserSessionPersistence,
+        indexedDBLocalPersistence,
+      ],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
+
+export const auth: Auth = createPersistentAuth();
+
+let persistenceInitPromise: Promise<void> | null = null;
+
+export function ensureAuthPersistence(): Promise<void> {
+  if (!persistenceInitPromise) {
+    persistenceInitPromise = setPersistence(auth, browserLocalPersistence)
+      .catch(() => setPersistence(auth, browserSessionPersistence))
+      .catch(() => undefined);
+  }
+  return persistenceInitPromise;
+}
+
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({
   prompt: 'select_account',

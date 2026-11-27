@@ -137,9 +137,9 @@ export function LeaderboardView() {
   }, [entries]);
 
   return (
-    <div className="max-w-5xl mx-auto px-3 sm:px-6 py-6 sm:py-10 text-[#2B0B10]">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-10 text-[#2B0B10]">
       {/* Main Leaderboard Container Preserving SodaCraftTamil Crimson Theme */}
-      <div className="relative overflow-hidden rounded-[28px] crimson-card p-4 sm:p-7 space-y-6">
+      <div className="relative overflow-hidden rounded-[28px] crimson-card p-5 sm:p-8 space-y-6">
         {/* Top Subtle Spotlight Wash */}
         <div
           aria-hidden="true"
@@ -272,7 +272,7 @@ export function LeaderboardView() {
                   style={{ clipPath: 'polygon(22% 0%, 78% 0%, 100% 100%, 0% 100%)' }}
                 />
 
-                <div className="grid grid-cols-3 gap-2 sm:gap-5 items-end max-w-3xl mx-auto">
+                <div className="grid grid-cols-3 gap-2.5 sm:gap-6 items-end max-w-4xl mx-auto">
                   {/* RANK #2 (LEFT) */}
                   <div className="flex flex-col">
                     {second ? (
@@ -446,7 +446,7 @@ export function LeaderboardView() {
 
             {/* Ranked List Rows (#4+ or Filtered Results) */}
             {listEntries.length > 0 && (
-              <div className="relative z-10 space-y-2.5 max-w-3xl mx-auto pt-2">
+              <div className="relative z-10 space-y-2.5 max-w-4xl mx-auto pt-2">
                 {listEntries.map((entry) => {
                   const displayName = entry.youtubeChannelTitle || entry.fullName;
                   const displayAvatar = entry.youtubeChannelAvatar || entry.photoUrl;

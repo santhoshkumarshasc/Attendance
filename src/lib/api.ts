@@ -1,3 +1,4 @@
+import { auth } from './firebase';
 import {
   adminApproveAllPending,
   adminAwardCustomBadge,
@@ -80,6 +81,10 @@ export async function apiRequest<T>(
   const { path, params } = parseUrl(url);
 
   try {
+    if (options.requireAuth || path === '/api/community') {
+      await auth.authStateReady();
+    }
+
     // Public & Member endpoints (100% Firebase Firestore)
     if (path === '/api/live/status' && method === 'GET') {
       return (await getLiveStatus()) as unknown as T;

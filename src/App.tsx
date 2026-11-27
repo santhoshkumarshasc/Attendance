@@ -35,6 +35,7 @@ function AppShell({
     popupBlocked,
     clearAuthError,
     user,
+    loading: authLoading,
     authBusy,
     signInWithGoogle,
     signInWithGoogleRedirect,
@@ -53,7 +54,7 @@ function AppShell({
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-crimson-grid text-[#2B0B10]">
+    <div className="min-h-screen flex flex-col bg-crimson-grid text-[#2B0B10] overflow-x-clip">
       <Navbar
         currentPage={currentPage}
         onNavigate={onNavigate}
@@ -100,7 +101,7 @@ function AppShell({
 
       <YouTubeOnboardingModal />
 
-      <main className="flex-1">
+      <main className="flex-1 w-full min-w-0">
         {currentPage === 'home' && <HomeView liveStatus={liveStatus} onNavigate={onNavigate} />}
         {currentPage === 'live' && (
           <LiveAttendanceView
@@ -124,6 +125,12 @@ function AppShell({
         {currentPage === 'admin' &&
           (user?.role === 'admin' ? (
             <AdminDashboardView onRefreshGlobalLive={onRefreshLive} />
+          ) : authLoading ? (
+            <div className="max-w-3xl mx-auto px-4 py-20 text-center">
+              <div className="crimson-card rounded-[28px] p-8 text-sm font-semibold text-[#6E1420]">
+                Restoring your admin session...
+              </div>
+            </div>
           ) : (
             <DashboardView
               liveStatus={liveStatus}
@@ -258,8 +265,31 @@ function AppShell({
   );
 }
 
+const VALID_PAGES: AppPage[] = [
+  'home',
+  'live',
+  'dashboard',
+  'history',
+  'leaderboard',
+  'community',
+  'about',
+  'admin',
+];
+
+function readInitialPage(): AppPage {
+  try {
+    const saved = window.sessionStorage.getItem('sct_active_page_v1') as AppPage | null;
+    if (saved && VALID_PAGES.includes(saved)) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'home';
+}
+
 export default function App() {
-  const [currentPage, setCurrentPage] = useState<AppPage>('home');
+  const [currentPage, setCurrentPage] = useState<AppPage>(readInitialPage);
   const [customizeSignal, setCustomizeSignal] = useState(0);
   const [liveStatus, setLiveStatus] = useState<LiveStatusResponse | null>(null);
 
@@ -282,6 +312,11 @@ export default function App() {
 
   const handleNavigate = useCallback((page: AppPage) => {
     setCurrentPage(page);
+    try {
+      window.sessionStorage.setItem('sct_active_page_v1', page);
+    } catch {
+      // Ignore storage errors
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 

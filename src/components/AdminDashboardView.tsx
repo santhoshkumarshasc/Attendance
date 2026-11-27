@@ -926,31 +926,38 @@ export function AdminDashboardView({
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 space-y-8 text-[#2B0B10]">
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-widest text-[#7C1826]">
-            Protected Administration Console
+      <div className="space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-widest text-[#7C1826]">
+              Protected Administration Console
+            </p>
+            <h1 className="font-display text-3xl sm:text-4xl font-extrabold uppercase tracking-tight text-[#2B0B10] mt-1">
+              Admin Dashboard
+            </h1>
+          </div>
+          <p className="text-xs text-[#6E1420]/75">
+            Manage livestreams, members, attendance records, community polls, and custom badges.
           </p>
-          <h1 className="font-display text-4xl font-extrabold uppercase tracking-tight text-[#2B0B10] mt-1">
-            Admin Dashboard
-          </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl crimson-card">
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold uppercase tracking-wide transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                tab === t.id
-                  ? 'bg-[#7C1826] text-white'
-                  : 'text-[#6E1420] hover:bg-[#FDF4F4]'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
+        <div className="w-full overflow-x-auto pb-1">
+          <div className="inline-flex min-w-full lg:flex lg:w-full items-center gap-1.5 p-1.5 rounded-2xl crimson-card">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`px-3.5 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wide transition-colors whitespace-nowrap shrink-0 lg:flex-1 text-center cursor-pointer ${
+                  tab === t.id
+                    ? 'bg-[#7C1826] text-white shadow-xs'
+                    : 'text-[#6E1420] hover:bg-[#FDF4F4]'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

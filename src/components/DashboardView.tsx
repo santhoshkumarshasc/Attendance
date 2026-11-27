@@ -649,9 +649,9 @@ export function DashboardView({
 
       {/* Profile Header Card */}
       <div
-        className={`rounded-[28px] border p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6 transition-colors ${themeStyle.container}`}
+        className={`rounded-[28px] border p-6 sm:p-8 flex flex-col xl:flex-row xl:items-start justify-between gap-6 transition-colors ${themeStyle.container}`}
       >
-        <div className="flex flex-col sm:flex-row sm:items-center gap-5">
+        <div className="flex flex-col sm:flex-row sm:items-start gap-5 min-w-0 flex-1">
           {profile.photoUrl ? (
             <img
               src={profile.photoUrl}
@@ -667,9 +667,9 @@ export function DashboardView({
             </div>
           )}
 
-          <div className="space-y-2">
+          <div className="space-y-2 min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className={`font-display text-3xl font-extrabold uppercase ${themeStyle.heading}`}>
+              <h1 className={`font-display text-2xl sm:text-3xl font-extrabold uppercase break-words ${themeStyle.heading}`}>
                 {profile.fullName}
               </h1>
               <span
@@ -790,7 +790,7 @@ export function DashboardView({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center xl:justify-end gap-2.5 xl:max-w-[480px] shrink-0">
           <button
             type="button"
             disabled={authBusy}
@@ -1523,7 +1523,7 @@ export function DashboardView({
       </div>
 
       {/* Rank Tier Progress & Achievement Badges */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-5 crimson-card rounded-[24px] p-6 space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">

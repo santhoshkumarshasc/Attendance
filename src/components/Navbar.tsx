@@ -64,26 +64,26 @@ export function Navbar({
 
   return (
     <header ref={headerRef} className="sticky top-0 z-40 crimson-bar text-white shadow-md border-b border-white/15">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 lg:gap-5 xl:gap-6">
         {/* Zone 1: Brand Wordmark & Synced YouTube Channel Logo */}
         <button
           type="button"
           onClick={() => handleNav('home')}
-          className="flex items-center gap-3 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-white"
+          className="flex items-center gap-2.5 sm:gap-3 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-white"
         >
           <img
             src={channelLogo}
             alt={`${channelName} YouTube logo`}
             referrerPolicy="no-referrer"
-            className="w-9 h-9 rounded-xl object-cover border border-white/30"
+            className="w-9 h-9 rounded-xl object-cover border border-white/30 shrink-0"
           />
-          <span className="font-display text-xl font-bold tracking-tight uppercase text-white">
+          <span className="font-display text-lg lg:text-xl font-bold tracking-tight uppercase text-white">
             {channelName}
           </span>
         </button>
 
         {/* Zone 2: Clean Center Navigation Links */}
-        <nav className="hidden md:flex items-center gap-6" aria-label="Primary navigation">
+        <nav className="hidden md:flex items-center gap-3.5 lg:gap-5 xl:gap-6 min-w-0" aria-label="Primary navigation">
           {navItems.map((item) => {
             const active = currentPage === item.id;
             return (
@@ -103,12 +103,12 @@ export function Navbar({
         </nav>
 
         {/* Zone 3: Live Indicator & Primary Action / User Profile */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2 lg:gap-2.5 shrink-0">
           {isLive && (
             <button
               type="button"
               onClick={() => handleNav('live')}
-              className="hidden lg:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white text-[#7C1826] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+              className="hidden xl:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white text-[#7C1826] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
             >
               <span className="w-2 h-2 rounded-full bg-[#C8283B] animate-pulse" aria-hidden="true" />
               <span>{attendanceOpen ? 'Live · Enter Code' : 'Live Now'}</span>
@@ -122,18 +122,18 @@ export function Navbar({
               type="button"
               disabled={authBusy}
               onClick={() => void signInWithGoogle()}
-              className="btn-smooth inline-flex items-center gap-2 px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-xl bg-white text-[#6E1420] text-xs font-bold uppercase tracking-wide hover:bg-[#FFF5F5] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="btn-smooth inline-flex items-center gap-2 px-3.5 sm:px-4 lg:px-5 py-2 sm:py-2.5 rounded-xl bg-white text-[#6E1420] text-xs font-bold uppercase tracking-wide hover:bg-[#FFF5F5] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <span className="sm:hidden">{authBusy ? 'Signing in...' : 'Sign In'}</span>
-              <span className="hidden sm:inline">{authBusy ? 'Signing in...' : 'Sign in with YouTube'}</span>
+              <span className="lg:hidden">{authBusy ? 'Signing in...' : 'Sign In'}</span>
+              <span className="hidden lg:inline">{authBusy ? 'Signing in...' : 'Sign in with YouTube'}</span>
             </button>
           ) : (
-            <div className="hidden sm:flex items-center gap-2.5 relative">
+            <div className="hidden sm:flex items-center gap-2 relative">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => handleNav('dashboard')}
-                  className={`btn-smooth text-xs font-bold uppercase tracking-wide px-3.5 py-2 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`hidden lg:inline-flex btn-smooth text-xs font-bold uppercase tracking-wide px-3.5 py-2 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     currentPage === 'dashboard' || currentPage === 'history'
                       ? 'bg-white text-[#6E1420]'
                       : 'bg-[#520F18]/80 text-white hover:bg-[#520F18] border border-white/25'
@@ -145,31 +145,31 @@ export function Navbar({
                 <button
                   type="button"
                   onClick={() => setProfileMenuOpen((v) => !v)}
-                  className="inline-flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-xl border border-white/30 hover:border-white bg-white/10 text-white transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 pl-1.5 pr-2.5 lg:pr-3 py-1.5 rounded-xl border border-white/30 hover:border-white bg-white/10 text-white transition-colors cursor-pointer"
                 >
                   {(user.youtubeChannelAvatar || user.photoUrl) ? (
                     <img
                       src={user.youtubeChannelAvatar || user.photoUrl}
                       alt={user.youtubeChannelTitle || user.fullName}
                       referrerPolicy="no-referrer"
-                      className="w-6 h-6 rounded-lg object-cover"
+                      className="w-6 h-6 rounded-lg object-cover shrink-0"
                     />
                   ) : (
-                    <span className="w-6 h-6 rounded-lg bg-white text-[#6E1420] text-xs font-bold flex items-center justify-center">
+                    <span className="w-6 h-6 rounded-lg bg-white text-[#6E1420] text-xs font-bold flex items-center justify-center shrink-0">
                       {(user.youtubeChannelTitle || user.fullName).charAt(0).toUpperCase()}
                     </span>
                   )}
-                  <span className="text-xs font-semibold text-white max-w-[120px] truncate">
+                  <span className="text-xs font-semibold text-white max-w-[96px] xl:max-w-[132px] truncate">
                     {user.youtubeChannelTitle || user.fullName}
                   </span>
-                  <ChevronDown className="w-3.5 h-3.5 text-white/80" />
+                  <ChevronDown className="w-3.5 h-3.5 text-white/80 shrink-0" />
                 </button>
 
                 <button
                   type="button"
                   onClick={() => void logout().then(() => handleNav('home'))}
                   title="Sign Out"
-                  className="p-2 rounded-xl border border-white/30 text-white hover:bg-white/15 transition-colors cursor-pointer"
+                  className="p-2 rounded-xl border border-white/30 text-white hover:bg-white/15 transition-colors cursor-pointer shrink-0"
                 >
                   <LogOut className="w-4 h-4" />
                 </button>

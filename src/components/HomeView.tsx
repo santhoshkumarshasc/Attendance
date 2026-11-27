@@ -52,15 +52,15 @@ export function HomeView({ liveStatus, onNavigate }: HomeViewProps) {
       <section className="px-4 sm:px-6">
         <div className="max-w-7xl mx-auto crimson-panel rounded-[30px] border border-white/25 p-6 sm:p-10 lg:p-12 text-white relative overflow-hidden">
           <div className="absolute inset-0 bg-pixel-grid opacity-10 pointer-events-none" aria-hidden="true" />
-          <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+          <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-8 xl:gap-10 items-center">
             {/* Left Column */}
-            <div className="lg:col-span-6 space-y-6">
+            <div className="lg:col-span-6 min-w-0 space-y-6">
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-[#FFB3BD]">
-                <Radio className="w-3.5 h-3.5" />
-                <span>{channelName} · Live Attendance Platform</span>
+                <Radio className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{channelName} · Live Attendance Platform</span>
               </div>
 
-              <h1 className="font-display text-4xl sm:text-5xl xl:text-6xl font-extrabold uppercase tracking-tight leading-[0.98] text-white">
+              <h1 className="font-display text-3xl sm:text-5xl lg:text-[2.75rem] xl:text-[3.5rem] font-extrabold uppercase tracking-tight leading-[1.02] text-white break-words">
                 Navigating Every
                 <br />
                 {channelName}
@@ -115,9 +115,9 @@ export function HomeView({ liveStatus, onNavigate }: HomeViewProps) {
             </div>
 
             {/* Right Column: Centerpiece Hero Artwork + Auto-Scrolling Feature Badges */}
-            <div className="lg:col-span-6">
+            <div className="lg:col-span-6 min-w-0">
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
-                <div className="sm:col-span-8 rounded-3xl bg-[#520F18]/85 border border-white/20 p-4 shadow-xl space-y-4 text-white">
+                <div className="sm:col-span-8 lg:col-span-7 xl:col-span-8 min-w-0 rounded-3xl bg-[#520F18]/85 border border-white/20 p-4 shadow-xl space-y-4 text-white">
                   <div className="relative aspect-[4/3] rounded-2xl overflow-hidden bg-[radial-gradient(circle_at_50%_42%,rgba(168,32,49,0.55)_0%,rgba(68,12,20,0.92)_62%,rgba(34,7,11,1)_100%)] border border-white/15">
                     <img
                       src={HERO_ARTWORK_URL}
@@ -127,17 +127,17 @@ export function HomeView({ liveStatus, onNavigate }: HomeViewProps) {
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-[#2B080D]/90 via-transparent to-black/15 pointer-events-none" />
                     <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#520F18]/90 border border-white/20 text-[11px] font-bold uppercase">
+                      <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#520F18]/90 border border-white/20 text-[11px] font-bold uppercase max-w-full truncate">
                         <img
                           src={channelLogo}
                           alt={channelName}
                           referrerPolicy="no-referrer"
-                          className="w-4 h-4 rounded-full object-cover"
+                          className="w-4 h-4 rounded-full object-cover shrink-0"
                         />
-                        <span>{channelName}</span>
+                        <span className="truncate">{channelName}</span>
                       </span>
                       {isLive && (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white text-[#7C1826] text-[11px] font-bold uppercase">
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white text-[#7C1826] text-[11px] font-bold uppercase shrink-0">
                           <span className="w-2 h-2 rounded-full bg-[#C8283B] animate-pulse" />
                           <span>Live</span>
                         </span>
@@ -151,7 +151,7 @@ export function HomeView({ liveStatus, onNavigate }: HomeViewProps) {
                           ? 'Upcoming Stream'
                           : 'YouTube Sync Active'}
                       </p>
-                      <p className="font-display text-lg font-bold uppercase leading-snug text-white line-clamp-2">
+                      <p className="font-display text-base xl:text-lg font-bold uppercase leading-snug text-white line-clamp-2">
                         {isLive && liveStream
                           ? liveStream.title
                           : nextUpcoming
@@ -164,19 +164,19 @@ export function HomeView({ liveStatus, onNavigate }: HomeViewProps) {
                   <button
                     type="button"
                     onClick={() => onNavigate('live')}
-                    className="w-full py-2.5 px-4 rounded-xl bg-white text-[#6E1420] text-xs font-bold uppercase tracking-wider hover:bg-[#FFF5F5] flex items-center justify-between cursor-pointer transition-colors"
+                    className="w-full py-2.5 px-4 rounded-xl bg-white text-[#6E1420] text-xs font-bold uppercase tracking-wider hover:bg-[#FFF5F5] flex items-center justify-between gap-2 cursor-pointer transition-colors"
                   >
-                    <span>
+                    <span className="truncate">
                       {isLive && liveStream?.attendanceOpen
                         ? 'Code Open Until Stream Ends'
                         : 'Check Live Stream Status'}
                     </span>
-                    <ArrowRight className="w-4 h-4 text-[#7C1826]" />
+                    <ArrowRight className="w-4 h-4 text-[#7C1826] shrink-0" />
                   </button>
                 </div>
 
                 {/* Right Auto-Scrolling Feature Badges (Vertical on sm+, Horizontal on mobile) */}
-                <div className="sm:col-span-4">
+                <div className="sm:col-span-4 lg:col-span-5 xl:col-span-4 min-w-0">
                   {/* Mobile Horizontal Auto-Scroll */}
                   <div className="sm:hidden overflow-hidden hero-mask-x py-1">
                     <div className="flex w-max gap-3 hero-marquee-x">
@@ -207,12 +207,12 @@ export function HomeView({ liveStatus, onNavigate }: HomeViewProps) {
                         return (
                           <div
                             key={`desk-${badge.label}-${idx}`}
-                            className="flex items-center gap-3 bg-[#FFFDFD]/95 border border-white/40 rounded-2xl px-3.5 py-2.5 text-[#2B0B10] shadow-md shrink-0"
+                            className="flex items-center gap-2.5 bg-[#FFFDFD]/95 border border-white/40 rounded-2xl px-3 py-2.5 text-[#2B0B10] shadow-md shrink-0 min-w-0"
                           >
-                            <span className="w-9 h-9 rounded-full bg-[#7C1826] text-white flex items-center justify-center shrink-0">
+                            <span className="w-8 h-8 rounded-full bg-[#7C1826] text-white flex items-center justify-center shrink-0">
                               <Icon className="w-4 h-4 text-white" />
                             </span>
-                            <span className="text-xs font-bold uppercase tracking-wide text-[#6E1420] whitespace-nowrap">
+                            <span className="text-[11px] xl:text-xs font-bold uppercase tracking-wide text-[#6E1420] truncate">
                               {badge.label}
                             </span>
                           </div>
@@ -229,15 +229,15 @@ export function HomeView({ liveStatus, onNavigate }: HomeViewProps) {
 
       {/* Crimson Pill Feature Strip */}
       <section className="px-4 sm:px-6">
-        <div className="max-w-7xl mx-auto crimson-pill-bar rounded-[24px] lg:rounded-full border-2 border-white/30 px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs sm:text-sm font-display font-bold uppercase tracking-wider text-[#FFF5F5]">
+        <div className="max-w-7xl mx-auto crimson-pill-bar rounded-[24px] xl:rounded-full border-2 border-white/30 px-6 py-4 flex flex-wrap items-center justify-center xl:justify-between gap-x-5 gap-y-2 text-xs sm:text-sm font-display font-bold uppercase tracking-wider text-[#FFF5F5]">
           <span>{channelHandle}</span>
-          <span className="text-white/35 hidden sm:inline">·</span>
+          <span className="text-white/35 hidden xl:inline">·</span>
           <span>Auto Live &amp; Upcoming Fetch</span>
-          <span className="text-white/35 hidden sm:inline">·</span>
+          <span className="text-white/35 hidden xl:inline">·</span>
           <span>Non-Expiring Stream Codes</span>
-          <span className="text-white/35 hidden sm:inline">·</span>
+          <span className="text-white/35 hidden xl:inline">·</span>
           <span>YouTube Channel Sign-In</span>
-          <span className="text-white/35 hidden sm:inline">·</span>
+          <span className="text-white/35 hidden xl:inline">·</span>
           <span>Profile Customization</span>
         </div>
       </section>

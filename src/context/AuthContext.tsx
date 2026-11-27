@@ -7,7 +7,7 @@ import {
   signOut,
   type User as FirebaseUser,
 } from 'firebase/auth';
-import { auth, googleProvider } from '../lib/firebase';
+import { auth, ensureAuthPersistence, googleProvider } from '../lib/firebase';
 import {
   getOrCreateCurrentUser,
   linkYouTubeChannelInFirestore,
@@ -18,6 +18,96 @@ import {
 import type { AppPage, AppUser } from '../types/app';
 
 export type ProfileCustomizationInput = ProfileCustomizationPayload;
+
+const SESSION_CACHE_KEY = 'sct_session_user_v1';
+const ACTIVE_PAGE_KEY = 'sct_active_page_v1';
+
+interface CachedSessionPayload {
+  uid: string;
+  user: AppUser;
+  savedAt: number;
+}
+
+function readCachedSession(): CachedSessionPayload | null {
+  try {
+    const raw =
+      window.sessionStorage.getItem(SESSION_CACHE_KEY) ||
+      window.localStorage.getItem(SESSION_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedSessionPayload>;
+    if (!parsed?.uid || !parsed?.user?.id || parsed.user.id !== parsed.uid) {
+      return null;
+    }
+    return {
+      uid: parsed.uid,
+      user: parsed.user as AppUser,
+      savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedSession(user: AppUser): void {
+  const payload: CachedSessionPayload = {
+    uid: user.id,
+    user,
+    savedAt: Date.now(),
+  };
+  const serialized = JSON.stringify(payload);
+  try {
+    window.sessionStorage.setItem(SESSION_CACHE_KEY, serialized);
+  } catch {
+    // Storage may be restricted in private mode
+  }
+  try {
+    window.localStorage.setItem(SESSION_CACHE_KEY, serialized);
+  } catch {
+    // Storage may be restricted in private mode
+  }
+}
+
+function clearCachedSession(): void {
+  try {
+    window.sessionStorage.removeItem(SESSION_CACHE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  try {
+    window.localStorage.removeItem(SESSION_CACHE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function buildFallbackSessionUser(fbUser: FirebaseUser): AppUser {
+  const email = (fbUser.email || '').toLowerCase();
+  const fullName = fbUser.displayName?.trim() || email.split('@')[0] || 'Member';
+  const nowIso = new Date().toISOString();
+  return {
+    id: fbUser.uid,
+    fullName,
+    email,
+    photoUrl: fbUser.photoURL || '',
+    rollNumber: '',
+    registerNumber: '',
+    status: 'approved',
+    role: 'member',
+    points: 0,
+    bio: '',
+    gamingHandle: '',
+    favoriteGame: '',
+    squadTag: '',
+    discordTag: '',
+    cardTheme: 'black',
+    accentColor: 'red',
+    avatarFrame: 'none',
+    showHandlePublic: true,
+    showGamePublic: true,
+    registeredAt: nowIso,
+    createdAt: nowIso,
+  };
+}
 
 interface AuthContextValue {
   firebaseUser: FirebaseUser | null;
@@ -47,9 +137,10 @@ export function AuthProvider({
   children: React.ReactNode;
   onAutoRouteAfterLogin: (user: AppUser) => void;
 }) {
-  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
-  const [user, setUser] = useState<AppUser | null>(null);
-  const [loading, setLoading] = useState(true);
+  const initialCached = readCachedSession();
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(auth.currentUser);
+  const [user, setUser] = useState<AppUser | null>(initialCached?.user ?? null);
+  const [loading, setLoading] = useState<boolean>(!initialCached?.user);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [popupBlocked, setPopupBlocked] = useState(false);
@@ -57,87 +148,229 @@ export function AuthProvider({
 
   const profileFetchInFlightRef = useRef<Promise<AppUser | null> | null>(null);
   const fetchSeqRef = useRef(0);
+  const authReadyRef = useRef(false);
+  const manualSignOutRef = useRef(false);
+  const nullConfirmTimerRef = useRef<number | null>(null);
   const autoRouteRef = useRef(onAutoRouteAfterLogin);
   autoRouteRef.current = onAutoRouteAfterLogin;
 
-  const loadFirebaseUser = useCallback(async (forceNew = false): Promise<AppUser | null> => {
-    const currentFb = auth.currentUser;
-    if (!currentFb) {
-      setUser(null);
-      return null;
+  const commitUser = useCallback((nextUser: AppUser | null) => {
+    setUser(nextUser);
+    if (nextUser) {
+      writeCachedSession(nextUser);
+    } else {
+      clearCachedSession();
     }
-    if (!forceNew && profileFetchInFlightRef.current) {
-      return profileFetchInFlightRef.current;
-    }
-
-    const seq = ++fetchSeqRef.current;
-    const task = (async (): Promise<AppUser | null> => {
-      try {
-        const loaded = await getOrCreateCurrentUser();
-        setUser(loaded);
-        return loaded;
-      } finally {
-        if (fetchSeqRef.current === seq) {
-          profileFetchInFlightRef.current = null;
-        }
-      }
-    })();
-
-    profileFetchInFlightRef.current = task;
-    return task;
   }, []);
 
-  // Complete any pending Firebase redirect sign-in on mount
-  useEffect(() => {
-    getRedirectResult(auth)
-      .then(async (result) => {
-        if (!result?.user) return;
-        const loadedUser = await loadFirebaseUser(true);
-        if (loadedUser) {
-          if (!loadedUser.youtubeChannelId) {
-            setNeedsYouTubePrompt(true);
-          }
-          autoRouteRef.current(loadedUser);
-        }
-      })
-      .catch((err: any) => {
-        if (err?.code === 'auth/unauthorized-domain') {
-          setAuthError(
-            'This domain is not yet added under Firebase Authentication → Settings → Authorized domains.'
-          );
-        }
-      });
-  }, [loadFirebaseUser]);
+  const loadFirebaseUser = useCallback(
+    async (forceNew = false): Promise<AppUser | null> => {
+      await auth.authStateReady();
+      const currentFb = auth.currentUser;
+      if (!currentFb) {
+        return null;
+      }
+      if (!forceNew && profileFetchInFlightRef.current) {
+        return profileFetchInFlightRef.current;
+      }
 
+      const seq = ++fetchSeqRef.current;
+      const task = (async (): Promise<AppUser | null> => {
+        try {
+          let loaded: AppUser;
+          try {
+            loaded = await getOrCreateCurrentUser();
+          } catch (firstErr) {
+            // Retry once after a short backoff in case Firestore or token is still warming up
+            await new Promise((resolve) => setTimeout(resolve, 650));
+            if (!auth.currentUser || auth.currentUser.uid !== currentFb.uid) {
+              throw firstErr;
+            }
+            loaded = await getOrCreateCurrentUser();
+          }
+          commitUser(loaded);
+          setAuthError(null);
+          return loaded;
+        } catch (err) {
+          // Never auto-sign-out an authenticated Firebase user on transient Firestore errors
+          const cached = readCachedSession();
+          if (cached && cached.uid === currentFb.uid) {
+            setUser(cached.user);
+            return cached.user;
+          }
+          const fallback = buildFallbackSessionUser(currentFb);
+          setUser((prev) => (prev && prev.id === currentFb.uid ? prev : fallback));
+          throw err;
+        } finally {
+          if (fetchSeqRef.current === seq) {
+            profileFetchInFlightRef.current = null;
+          }
+        }
+      })();
+
+      profileFetchInFlightRef.current = task;
+      return task;
+    },
+    [commitUser]
+  );
+
+  // Unified session bootstrap: configure persistence, settle redirect & authStateReady, then track live session
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+    let active = true;
+    let unsubscribe: (() => void) | null = null;
+
+    const clearPendingNullCheck = () => {
+      if (nullConfirmTimerRef.current !== null) {
+        window.clearTimeout(nullConfirmTimerRef.current);
+        nullConfirmTimerRef.current = null;
+      }
+    };
+
+    const handleAuthenticatedUser = async (fbUser: FirebaseUser) => {
+      clearPendingNullCheck();
+      manualSignOutRef.current = false;
       setFirebaseUser(fbUser);
-      if (!fbUser) {
-        setUser(null);
-        setNeedsYouTubePrompt(false);
-        setLoading(false);
-        return;
+
+      // Immediately restore matching cached session profile so UI never flashes logged out
+      const cached = readCachedSession();
+      if (cached && cached.uid === fbUser.uid) {
+        setUser((prev) => prev || cached.user);
       }
 
       try {
         await loadFirebaseUser();
       } catch (err) {
-        setAuthError(
-          err instanceof Error ? err.message : 'Unable to load your Firebase member profile.'
-        );
+        if (active) {
+          setAuthError(
+            err instanceof Error
+              ? err.message
+              : 'Reconnecting your Firebase session — your login is still active.'
+          );
+        }
       } finally {
-        setLoading(false);
+        if (active) {
+          setLoading(false);
+        }
       }
-    });
+    };
 
-    return () => unsubscribe();
-  }, [loadFirebaseUser]);
+    const initSession = async () => {
+      // Check for any returning redirect login and wait for Firebase to hydrate existing session first
+      let redirectedUser: FirebaseUser | null = null;
+      try {
+        const redirectResult = await getRedirectResult(auth);
+        if (redirectResult?.user) {
+          redirectedUser = redirectResult.user;
+        }
+      } catch (err: any) {
+        if (active && err?.code === 'auth/unauthorized-domain') {
+          setAuthError(
+            'This domain is not yet added under Firebase Authentication → Settings → Authorized domains.'
+          );
+        }
+      }
+
+      await auth.authStateReady();
+      if (!active) return;
+
+      // Ensure session persistence is locked to browser storage (localStorage -> sessionStorage)
+      await ensureAuthPersistence();
+      if (!active) return;
+
+      authReadyRef.current = true;
+
+      if (redirectedUser) {
+        try {
+          const loadedUser = await loadFirebaseUser(true);
+          if (active && loadedUser) {
+            if (!loadedUser.youtubeChannelId) {
+              setNeedsYouTubePrompt(true);
+            }
+            autoRouteRef.current(loadedUser);
+          }
+        } catch {
+          // Handled inside loadFirebaseUser
+        }
+      }
+
+      unsubscribe = onAuthStateChanged(auth, (fbUser) => {
+        if (!active) return;
+
+        if (fbUser) {
+          void handleAuthenticatedUser(fbUser);
+          return;
+        }
+
+        // Ignore transient null events until Firebase confirms session is genuinely signed out
+        if (manualSignOutRef.current) {
+          clearPendingNullCheck();
+          setFirebaseUser(null);
+          commitUser(null);
+          setNeedsYouTubePrompt(false);
+          setLoading(false);
+          return;
+        }
+
+        clearPendingNullCheck();
+        nullConfirmTimerRef.current = window.setTimeout(() => {
+          nullConfirmTimerRef.current = null;
+          if (!active) return;
+          if (auth.currentUser) {
+            void handleAuthenticatedUser(auth.currentUser);
+            return;
+          }
+          if (authReadyRef.current) {
+            setFirebaseUser(null);
+            commitUser(null);
+            setNeedsYouTubePrompt(false);
+            setLoading(false);
+          }
+        }, 250);
+      });
+    };
+
+    void initSession();
+
+    // Keep long-running livestream sessions alive by quietly refreshing the ID token on focus / online / interval
+    const refreshSessionToken = () => {
+      const current = auth.currentUser;
+      if (!current) return;
+      void current.getIdToken(false).catch(() => {
+        // Non-fatal; Firebase SDK retries automatically when back online
+      });
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        refreshSessionToken();
+      }
+    };
+
+    window.addEventListener('online', refreshSessionToken);
+    window.addEventListener('focus', refreshSessionToken);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const keepAliveTimer = window.setInterval(refreshSessionToken, 40 * 60 * 1000);
+
+    return () => {
+      active = false;
+      clearPendingNullCheck();
+      window.removeEventListener('online', refreshSessionToken);
+      window.removeEventListener('focus', refreshSessionToken);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.clearInterval(keepAliveTimer);
+      if (unsubscribe) {
+        unsubscribe();
+      }
+    };
+  }, [commitUser, loadFirebaseUser]);
 
   const signInWithGoogleRedirect = useCallback(async () => {
     setAuthError(null);
     setPopupBlocked(false);
     setAuthBusy(true);
+    manualSignOutRef.current = false;
     try {
+      await ensureAuthPersistence();
       await signInWithRedirect(auth, googleProvider);
     } catch (err: any) {
       setAuthBusy(false);
@@ -150,7 +383,9 @@ export function AuthProvider({
       setAuthError(null);
       setPopupBlocked(false);
       setAuthBusy(true);
+      manualSignOutRef.current = false;
       try {
+        await ensureAuthPersistence();
         await signInWithPopup(auth, googleProvider);
         const loadedUser = await loadFirebaseUser(true);
         if (loadedUser) {
@@ -186,32 +421,35 @@ export function AuthProvider({
     [loadFirebaseUser]
   );
 
-  const linkYouTubeChannel = useCallback(async (channelInput: string) => {
-    setAuthError(null);
-    setAuthBusy(true);
-    try {
-      const res = await linkYouTubeChannelInFirestore(channelInput);
-      setUser(res.user);
-      if (res.connected) {
-        setNeedsYouTubePrompt(false);
+  const linkYouTubeChannel = useCallback(
+    async (channelInput: string) => {
+      setAuthError(null);
+      setAuthBusy(true);
+      try {
+        const res = await linkYouTubeChannelInFirestore(channelInput);
+        commitUser(res.user);
+        if (res.connected) {
+          setNeedsYouTubePrompt(false);
+        }
+        return { connected: res.connected, message: res.message };
+      } catch (err) {
+        return {
+          connected: false,
+          message: err instanceof Error ? err.message : 'Unable to link YouTube channel.',
+        };
+      } finally {
+        setAuthBusy(false);
       }
-      return { connected: res.connected, message: res.message };
-    } catch (err) {
-      return {
-        connected: false,
-        message: err instanceof Error ? err.message : 'Unable to link YouTube channel.',
-      };
-    } finally {
-      setAuthBusy(false);
-    }
-  }, []);
+    },
+    [commitUser]
+  );
 
   const syncYouTubeProfile = useCallback(async () => {
     setAuthError(null);
     setAuthBusy(true);
     try {
       const res = await syncLinkedYouTubeProfileInFirestore();
-      setUser(res.user);
+      commitUser(res.user);
       return { connected: res.connected, message: res.message };
     } catch (err) {
       return {
@@ -221,20 +459,31 @@ export function AuthProvider({
     } finally {
       setAuthBusy(false);
     }
-  }, []);
+  }, [commitUser]);
 
   const logout = useCallback(async () => {
+    manualSignOutRef.current = true;
     setNeedsYouTubePrompt(false);
     setAuthError(null);
+    clearCachedSession();
+    try {
+      window.sessionStorage.removeItem(ACTIVE_PAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
     await signOut(auth);
+    setFirebaseUser(null);
     setUser(null);
   }, []);
 
-  const updateProfile = useCallback(async (input: ProfileCustomizationInput): Promise<AppUser> => {
-    const res = await updateCurrentUserProfile(input);
-    setUser(res.user);
-    return res.user;
-  }, []);
+  const updateProfile = useCallback(
+    async (input: ProfileCustomizationInput): Promise<AppUser> => {
+      const res = await updateCurrentUserProfile(input);
+      commitUser(res.user);
+      return res.user;
+    },
+    [commitUser]
+  );
 
   return (
     <AuthContext.Provider
