@@ -1,12 +1,12 @@
 {
-  "projectId": "gen-lang-client-0845661631",
-  "appId": "1:865029786622:web:8fff6f1ccfef056aa84eaf",
-  "apiKey": "AIzaSyDLpjDaXyxaMEE3uH96dehXFGeWzGrDFcY",
-  "authDomain": "gen-lang-client-0845661631.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-eb5da50b-0876-4922-8c92-6e5838527b37",
-  "storageBucket": "gen-lang-client-0845661631.firebasestorage.app",
-  "messagingSenderId": "865029786622",
+  "projectId": "sodacrafttamil-data",
+  "appId": "1:673289524449:web:a394db1c641aa0444e93a0",
+  "apiKey": "AIzaSyCCVRZmkkzhB6_Zjv7jeWoHUfJDyFvts14",
+  "authDomain": "sodacrafttamil-data.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-attendance-5d77a32e-59b5-49d5-87d3-d1c815d9e484",
+  "storageBucket": "sodacrafttamil-data.firebasestorage.app",
+  "messagingSenderId": "673289524449",
   "measurementId": "",
-  "oAuthClientId": "865029786622-l5i88t1t9tqph0men6lh9hman2dmg0ea.apps.googleusercontent.com",
+  "oAuthClientId": "673289524449-30m1puukk3seb08m54pms1e654lqvals.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

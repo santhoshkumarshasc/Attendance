@@ -5,6 +5,7 @@ import {
   CalendarCheck,
   CheckCircle2,
   Download,
+  ExternalLink,
   Eye,
   Flame,
   Gamepad2,
@@ -15,18 +16,27 @@ import {
   Palette,
   Percent,
   Radio,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Tag,
   Trophy,
+  Upload,
   UserCheck,
   X,
+  Youtube,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { apiRequest } from '../lib/api';
+import { apiRequest, uploadLocalImage } from '../lib/api';
+import {
+  AchievementBadgeEmblem,
+  EarnedBadgesStrip,
+  getBadgeTierCardStyle,
+} from './AchievementBadgeEmblem';
 import type {
+  AchievementBadge,
   AppPage,
   DashboardResponse,
   LiveStatusResponse,
@@ -167,13 +177,16 @@ export function DashboardView({
   onNavigate,
   openCustomizeSignal = 0,
 }: DashboardViewProps) {
-  const { user, firebaseUser, refreshProfile, updateProfile } = useAuth();
+  const { user, firebaseUser, refreshProfile, updateProfile, connectYouTubeChannel, linkYouTubeChannel, authBusy } = useAuth();
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [code, setCode] = useState('');
   const [submittingCode, setSubmittingCode] = useState(false);
   const [codeError, setCodeError] = useState<string | null>(null);
   const [codeSuccess, setCodeSuccess] = useState<string | null>(null);
+  const [newlyUnlockedBadges, setNewlyUnlockedBadges] = useState<AchievementBadge[]>([]);
+  const [ytSyncStatus, setYtSyncStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [ytChannelInput, setYtChannelInput] = useState('');
 
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [customizeTab, setCustomizeTab] = useState<CustomizeTab>('identity');
@@ -184,6 +197,7 @@ export function DashboardView({
   const [editSquadTag, setEditSquadTag] = useState('');
   const [editDiscordTag, setEditDiscordTag] = useState('');
   const [editPhotoUrl, setEditPhotoUrl] = useState('');
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [editTheme, setEditTheme] = useState<ProfileCardTheme>('white');
   const [editAccent, setEditAccent] = useState<ProfileAccentColor>('red');
   const [editAvatarFrame, setEditAvatarFrame] = useState<ProfileAvatarFrame>('none');
@@ -276,14 +290,19 @@ export function DashboardView({
     e.preventDefault();
     setCodeError(null);
     setCodeSuccess(null);
+    setNewlyUnlockedBadges([]);
     setSubmittingCode(true);
     try {
-      const res = await apiRequest<{ message: string }>('/api/attendance/mark', {
+      const res = await apiRequest<{
+        message: string;
+        newlyUnlockedBadges?: AchievementBadge[];
+      }>('/api/attendance/mark', {
         method: 'POST',
         requireAuth: true,
         body: { code: code.trim() },
       });
       setCodeSuccess(res.message);
+      setNewlyUnlockedBadges(res.newlyUnlockedBadges || []);
       setCode('');
       await Promise.all([refreshProfile(), onRefreshLive()]);
       loadDashboard();
@@ -291,6 +310,22 @@ export function DashboardView({
       setCodeError(err instanceof Error ? err.message : 'Unable to verify attendance code.');
     } finally {
       setSubmittingCode(false);
+    }
+  };
+
+  const handleUploadAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setProfileError(null);
+    setUploadingAvatar(true);
+    try {
+      const url = await uploadLocalImage(file);
+      setEditPhotoUrl(url);
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'Failed to upload image.');
+    } finally {
+      setUploadingAvatar(false);
     }
   };
 
@@ -418,8 +453,11 @@ export function DashboardView({
     ctx.stroke();
 
     const cols = [
-      { label: 'REGISTER NUMBER', val: profile.registerNumber || 'UNASSIGNED' },
-      { label: 'ROLL NUMBER', val: profile.rollNumber || 'UNASSIGNED' },
+      {
+        label: 'YOUTUBE CHANNEL',
+        val: (profile.youtubeChannelHandle || profile.youtubeChannelTitle || 'NOT LINKED').toUpperCase().slice(0, 18),
+      },
+      { label: 'STREAMS ATTENDED', val: `${stats.totalAttended}` },
       { label: 'RANK TIER', val: rankTier.name.toUpperCase() },
       { label: 'TOTAL POINTS', val: `${stats.totalPoints} PTS` },
     ];
@@ -438,9 +476,36 @@ export function DashboardView({
     ctx.fillText(`ISSUED BY SODACRAFTTAMIL PORTAL · STREAMS ATTENDED: ${stats.totalAttended}`, 60, 488);
 
     const link = document.createElement('a');
-    link.download = `sodacrafttamil-pass-${(profile.registerNumber || 'member').toLowerCase()}.png`;
+    link.download = `sodacrafttamil-pass-${(profile.youtubeChannelHandle || profile.fullName || 'member')
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .toLowerCase()}.png`;
     link.href = canvas.toDataURL('image/png');
     link.click();
+  };
+
+  const handleSyncYouTube = async () => {
+    setYtSyncStatus(null);
+    const res = await connectYouTubeChannel();
+    if (res.connected) {
+      setYtSyncStatus({ type: 'success', text: res.message || 'YouTube channel synced from your Google account.' });
+      loadDashboard();
+    } else if (res.message) {
+      setYtSyncStatus({ type: 'error', text: res.message });
+    }
+  };
+
+  const handleLinkYouTubeByHandle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ytChannelInput.trim()) return;
+    setYtSyncStatus(null);
+    const res = await linkYouTubeChannel(ytChannelInput.trim());
+    if (res.connected) {
+      setYtChannelInput('');
+      setYtSyncStatus({ type: 'success', text: res.message || 'YouTube channel linked!' });
+      loadDashboard();
+    } else if (res.message) {
+      setYtSyncStatus({ type: 'error', text: res.message });
+    }
   };
 
   return (
@@ -466,11 +531,33 @@ export function DashboardView({
 
             <div className="lg:col-span-5">
               {alreadyMarked ? (
-                <div className="bg-white/10 border border-emerald-300/40 text-white rounded-xl p-4 flex items-center gap-3">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-300 shrink-0" />
-                  <span className="text-xs font-bold text-white">
-                    {codeSuccess || 'Congratulations! Your Attendance Has Been Successfully Marked.'}
-                  </span>
+                <div className="space-y-2.5">
+                  <div className="bg-white/10 border border-emerald-300/40 text-white rounded-xl p-4 flex items-center gap-3">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-300 shrink-0" />
+                    <span className="text-xs font-bold text-white">
+                      {codeSuccess || 'Congratulations! Your Attendance Has Been Successfully Marked.'}
+                    </span>
+                  </div>
+                  {newlyUnlockedBadges.length > 0 && (
+                    <div className="bg-amber-400/15 border border-amber-300/40 rounded-xl p-3 space-y-2">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-amber-200">
+                        New Badge{newlyUnlockedBadges.length > 1 ? 's' : ''} Unlocked!
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {newlyUnlockedBadges.map((badge) => (
+                          <div
+                            key={badge.id}
+                            className="inline-flex items-center gap-1.5 pr-2.5 pl-1 py-1 rounded-xl bg-white/15 border border-white/25"
+                          >
+                            <AchievementBadgeEmblem badge={badge} size="sm" />
+                            <span className="text-[11px] font-bold text-white">
+                              {badge.badgeTitle || badge.label}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <form onSubmit={handleQuickMark} className="space-y-2.5">
@@ -553,20 +640,12 @@ export function DashboardView({
                 className={`text-xs font-bold uppercase px-2.5 py-0.5 rounded-lg ${
                   !themeStyle.isLight
                     ? 'bg-white/15 text-white'
-                    : profile.status === 'approved'
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : profile.status === 'pending'
-                    ? 'bg-amber-100 text-amber-800'
-                    : 'bg-red-100 text-red-800'
+                    : profile.youtubeChannelId
+                    ? 'bg-red-100 text-red-800'
+                    : 'bg-amber-100 text-amber-800'
                 }`}
               >
-                {profile.status === 'approved'
-                  ? 'Verified Member'
-                  : profile.status === 'pending'
-                  ? 'Pending Approval'
-                  : profile.status === 'suspended'
-                  ? 'Suspended'
-                  : 'Unregistered'}
+                {profile.youtubeChannelId ? 'YouTube Connected' : 'Google Account'}
               </span>
               {profile.squadTag && (
                 <span
@@ -611,45 +690,78 @@ export function DashboardView({
                 </span>
               )}
               <span className={themeStyle.subtext}>{profile.email}</span>
+              {(profile.rollNumber || profile.registerNumber) && (
+                <span className={`font-mono text-xs tabular-nums ${themeStyle.metaText}`}>
+                  {profile.rollNumber ? `Roll No: ${profile.rollNumber}` : ''}
+                  {profile.rollNumber && profile.registerNumber ? ' · ' : ''}
+                  {profile.registerNumber ? `Register No: ${profile.registerNumber}` : ''}
+                </span>
+              )}
             </div>
 
             {profile.bio && (
               <p className={`text-xs max-w-xl leading-relaxed ${themeStyle.subtext}`}>{profile.bio}</p>
             )}
 
-            <div className={`flex flex-wrap items-center gap-4 text-xs pt-0.5 ${themeStyle.metaText}`}>
-              <span>
-                Register No:{' '}
-                <strong className={`font-mono ${themeStyle.metaStrong}`}>
-                  {profile.registerNumber || 'Not assigned'}
-                </strong>
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                Roll No:{' '}
-                <strong className={`font-mono ${themeStyle.metaStrong}`}>
-                  {profile.rollNumber || 'Not assigned'}
-                </strong>
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1 opacity-80">
-                <Lock className="w-3 h-3" />
-                <span>Admin-only edit</span>
-              </span>
+            <div className={`flex flex-wrap items-center gap-3 text-xs pt-0.5 ${themeStyle.metaText}`}>
+              {profile.youtubeChannelId ? (
+                <>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Youtube className="w-3.5 h-3.5 text-red-500" />
+                    <strong className={themeStyle.metaStrong}>
+                      {profile.youtubeChannelTitle || profile.fullName}
+                    </strong>
+                    {profile.youtubeChannelHandle && (
+                      <span className="font-mono opacity-85">{profile.youtubeChannelHandle}</span>
+                    )}
+                  </span>
+                  {typeof profile.youtubeSubscriberCount === 'number' && profile.youtubeSubscriberCount > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">
+                        {profile.youtubeSubscriberCount.toLocaleString()} subscribers
+                      </span>
+                    </>
+                  )}
+                  {profile.youtubeChannelUrl && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <a
+                        href={profile.youtubeChannelUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`inline-flex items-center gap-1 font-bold hover:underline ${
+                          themeStyle.isLight ? 'text-[#7C1826]' : 'text-[#FFB3BD]'
+                        }`}
+                      >
+                        <span>View Channel</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </>
+                  )}
+                </>
+              ) : (
+                <span className="inline-flex items-center gap-1.5">
+                  <Youtube className="w-3.5 h-3.5 text-red-500" />
+                  <span>No YouTube channel synced from this Google account yet</span>
+                </span>
+              )}
             </div>
+
+            {achievements.some((a) => a.unlocked) && <EarnedBadgesStrip badges={achievements} />}
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {profile.status === 'unregistered' && (
-            <button
-              type="button"
-              onClick={() => onNavigate('register')}
-              className="btn-smooth px-4 py-2.5 rounded-xl bg-[#7C1826] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] cursor-pointer"
-            >
-              Complete Registration
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={authBusy}
+            onClick={() => void handleSyncYouTube()}
+            className={`btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-bold uppercase tracking-wider cursor-pointer transition-colors disabled:opacity-60 ${themeStyle.secondaryBtn}`}
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${authBusy ? 'animate-spin' : ''}`} />
+            <span>{profile.youtubeChannelId ? 'Sync YouTube' : 'Connect YouTube'}</span>
+          </button>
           <button
             type="button"
             onClick={openCustomizer}
@@ -697,6 +809,127 @@ export function DashboardView({
             </button>
           )}
         </div>
+      </div>
+
+      {ytSyncStatus && (
+        <div
+          className={`rounded-2xl px-4 py-3 text-xs font-semibold flex items-center justify-between gap-3 border ${
+            ytSyncStatus.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-red-50 border-red-200 text-red-900'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {ytSyncStatus.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+            )}
+            <span>{ytSyncStatus.text}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setYtSyncStatus(null)}
+            className="underline font-bold cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Connected YouTube Channel Card */}
+      <div className="crimson-card rounded-[28px] p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+          <div className="flex items-center gap-4 min-w-0">
+            {profile.youtubeChannelAvatar ? (
+              <img
+                src={profile.youtubeChannelAvatar}
+                alt={profile.youtubeChannelTitle || 'YouTube Channel'}
+                referrerPolicy="no-referrer"
+                className="w-14 h-14 rounded-2xl object-cover border border-[#7C1826]/20 shrink-0"
+              />
+            ) : (
+              <div className="w-14 h-14 rounded-2xl bg-[#7C1826]/10 border border-[#7C1826]/20 flex items-center justify-center shrink-0">
+                <Youtube className="w-7 h-7 text-[#7C1826]" />
+              </div>
+            )}
+            <div className="min-w-0 space-y-1">
+              <p className="text-[11px] font-bold uppercase tracking-widest text-[#7C1826]">
+                Connected YouTube Channel
+              </p>
+              {profile.youtubeChannelId ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-display text-xl font-extrabold uppercase text-[#2B0B10] truncate">
+                      {profile.youtubeChannelTitle || profile.fullName}
+                    </h2>
+                    {profile.youtubeChannelHandle && (
+                      <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded-md bg-[#FDF4F4] border border-[#7C1826]/15 text-[#6E1420]">
+                        {profile.youtubeChannelHandle}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#6E1420]/75 tabular-nums">
+                    Channel ID: <span className="font-mono">{profile.youtubeChannelId}</span>
+                    {typeof profile.youtubeSubscriberCount === 'number' &&
+                      profile.youtubeSubscriberCount > 0 &&
+                      ` · ${profile.youtubeSubscriberCount.toLocaleString()} subscribers`}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <h2 className="font-display text-lg font-bold uppercase text-[#2B0B10]">
+                    No YouTube Channel Linked Yet
+                  </h2>
+                  <p className="text-xs text-[#6E1420]/75">
+                    Enter your YouTube @handle or channel URL below, or sync via Google.
+                  </p>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {profile.youtubeChannelUrl && (
+              <a
+                href={profile.youtubeChannelUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#7C1826]/25 bg-white text-[#6E1420] text-xs font-bold uppercase tracking-wider hover:bg-[#FDF4F4] whitespace-nowrap"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Open Channel</span>
+              </a>
+            )}
+            <button
+              type="button"
+              disabled={authBusy}
+              onClick={() => void handleSyncYouTube()}
+              className="btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#7C1826]/25 bg-[#FDF4F4] text-[#6E1420] text-xs font-bold uppercase tracking-wider hover:bg-white disabled:opacity-60 whitespace-nowrap cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${authBusy ? 'animate-spin' : ''}`} />
+              <span>{profile.youtubeChannelId ? 'Sync via Google' : 'Google YouTube Sync'}</span>
+            </button>
+          </div>
+        </div>
+
+        <form onSubmit={handleLinkYouTubeByHandle} className="flex flex-col sm:flex-row gap-2.5 pt-2 border-t border-[#7C1826]/10">
+          <input
+            type="text"
+            placeholder="Paste YouTube @handle (e.g. @SodaCraftTamil) or Channel URL..."
+            value={ytChannelInput}
+            onChange={(e) => setYtChannelInput(e.target.value)}
+            className="flex-1 px-4 py-2.5 rounded-xl border border-[#7C1826]/20 bg-[#FDF4F4] text-xs text-[#2B0B10] placeholder:text-[#6E1420]/45 focus:outline-none focus:border-[#7C1826]"
+          />
+          <button
+            type="submit"
+            disabled={authBusy || !ytChannelInput.trim()}
+            className="btn-smooth inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#7C1826] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Youtube className="w-3.5 h-3.5" />
+            <span>{profile.youtubeChannelId ? 'Update Channel' : 'Link YouTube Channel'}</span>
+          </button>
+        </form>
       </div>
 
       {/* Profile Customization Modal */}
@@ -875,7 +1108,18 @@ export function DashboardView({
                     <label htmlFor="custom-avatar-url" className="block text-xs font-bold uppercase text-[#6E1420]">
                       Profile Avatar
                     </label>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#7C1826] bg-[#7C1826] text-white text-xs font-bold cursor-pointer hover:bg-[#6E1420] transition-colors">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{uploadingAvatar ? 'Uploading...' : 'Upload Local Image'}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          disabled={uploadingAvatar}
+                          onChange={(e) => void handleUploadAvatarFile(e)}
+                          className="hidden"
+                        />
+                      </label>
                       {googlePhotoPreset && (
                         <button
                           type="button"
@@ -907,9 +1151,18 @@ export function DashboardView({
                       maxLength={1024}
                       value={editPhotoUrl}
                       onChange={(e) => setEditPhotoUrl(e.target.value)}
-                      placeholder="https://example.com/avatar.png (leave blank for initials badge)"
+                      placeholder="Upload an image above or paste an HTTPS URL (leave blank for initials)"
                       className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#7C1826]/20 font-mono text-xs text-[#2B0B10] placeholder:text-[#6E1420]/45 focus:outline-none focus:border-[#7C1826]"
                     />
+                    <div className="rounded-xl bg-[#FDF4F4] border border-[#7C1826]/15 px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-[#2B0B10] tabular-nums">
+                        Roll No: {profile.rollNumber || 'Auto'} · Register No: {profile.registerNumber || 'Auto'}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6E1420]/75">
+                        <Lock className="w-3 h-3" />
+                        <span>Admin-managed only</span>
+                      </span>
+                    </div>
                   </div>
                 </div>
               )}
@@ -1118,14 +1371,16 @@ export function DashboardView({
                 </div>
               )}
 
-              {/* Protected Identity Info */}
+              {/* Connected YouTube Channel Summary */}
               <div className="rounded-xl bg-[#FDF4F4] border border-[#7C1826]/15 px-4 py-3 text-xs text-[#6E1420] flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-[#2B0B10]">
-                  <Lock className="w-3.5 h-3.5 text-[#7C1826]" />
-                  <span>Locked Member IDs (Admin-only edit)</span>
+                  <Youtube className="w-3.5 h-3.5 text-red-600" />
+                  <span>Connected YouTube Channel</span>
                 </span>
                 <span className="font-mono">
-                  Reg: {profile.registerNumber || 'Unassigned'} · Roll: {profile.rollNumber || 'Unassigned'}
+                  {profile.youtubeChannelTitle
+                    ? `${profile.youtubeChannelTitle}${profile.youtubeChannelHandle ? ` (${profile.youtubeChannelHandle})` : ''}`
+                    : 'Not synced yet'}
                 </span>
               </div>
 
@@ -1253,38 +1508,49 @@ export function DashboardView({
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[#7C1826]" />
               <h2 className="font-display text-lg font-bold uppercase text-[#6E1420]">
-                Achievement Milestones
+                Achievement Badges
               </h2>
             </div>
             <span className="font-mono text-xs text-[#6E1420]/75 tabular-nums">
-              {achievements.filter((a) => a.unlocked).length}/{achievements.length || 8} unlocked
+              {achievements.filter((a) => a.unlocked).length}/{achievements.length || 8} badges unlocked
             </span>
           </div>
 
           {achievements.length === 0 ? (
-            <p className="text-xs text-[#6E1420]/75">Loading achievement progress...</p>
+            <p className="text-xs text-[#6E1420]/75">Loading achievement badges...</p>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {achievements.map((badge) => (
-                <div
-                  key={badge.id}
-                  className={`rounded-xl border p-3 flex items-start gap-2.5 ${
-                    badge.unlocked
-                      ? 'bg-[#FDF4F4] border-[#7C1826]/35 text-[#2B0B10]'
-                      : 'bg-white/60 border-[#7C1826]/12 text-[#6E1420]/55'
-                  }`}
-                >
-                  {badge.unlocked ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  ) : (
-                    <Lock className="w-4 h-4 text-[#6E1420]/40 shrink-0 mt-0.5" />
-                  )}
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold uppercase truncate">{badge.label}</p>
-                    <p className="text-[11px] opacity-80 leading-snug">{badge.description}</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {achievements.map((badge) => {
+                const tierCard = getBadgeTierCardStyle(badge.tier || 'crimson');
+                return (
+                  <div
+                    key={badge.id}
+                    className={`rounded-2xl border p-3.5 flex items-start gap-3 transition-colors ${
+                      badge.unlocked
+                        ? `${tierCard.cardTint} text-[#2B0B10]`
+                        : 'bg-white/60 border-[#7C1826]/12 text-[#6E1420]/55'
+                    }`}
+                  >
+                    <AchievementBadgeEmblem badge={badge} size="md" />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-extrabold uppercase truncate">
+                          {badge.badgeTitle || badge.label}
+                        </p>
+                        <span
+                          className={`text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+                            badge.unlocked ? tierCard.label : 'text-[#6E1420]/45'
+                          }`}
+                        >
+                          {badge.unlocked ? `${badge.tier} Badge` : 'Locked'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-semibold opacity-90 truncate">{badge.label}</p>
+                      <p className="text-[11px] opacity-75 leading-snug">{badge.description}</p>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

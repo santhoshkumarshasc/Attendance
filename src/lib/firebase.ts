@@ -7,7 +7,16 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
+googleProvider.setCustomParameters({
+  prompt: 'select_account',
+});
+
+export const youtubeGoogleProvider = new GoogleAuthProvider();
+youtubeGoogleProvider.addScope('https://www.googleapis.com/auth/youtube.readonly');
+youtubeGoogleProvider.setCustomParameters({
+  prompt: 'consent select_account',
+  include_granted_scopes: 'true',
+});
 
 export enum OperationType {
   CREATE = 'create',

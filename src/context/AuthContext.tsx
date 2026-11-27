@@ -1,7 +1,20 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User as FirebaseUser } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User as FirebaseUser,
+} from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+  youtubeGoogleProvider,
+} from '../lib/firebase';
 import { apiRequest } from '../lib/api';
 import type {
   AppPage,
@@ -34,6 +47,8 @@ interface AuthContextValue {
   authError: string | null;
   clearAuthError: () => void;
   signInWithGoogle: (onNavigate?: (page: AppPage) => void) => Promise<void>;
+  connectYouTubeChannel: () => Promise<{ connected: boolean; noChannel?: boolean; message?: string }>;
+  linkYouTubeChannel: (channelInput: string) => Promise<{ connected: boolean; message?: string }>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<AppUser | null>;
   updateProfile: (input: ProfileCustomizationInput) => Promise<AppUser>;
@@ -76,7 +91,6 @@ async function syncFirestoreProfile(fbUser: FirebaseUser): Promise<void> {
         });
       } else {
         const data = existing.data();
-        // Preserve existing user customizations; only fill missing fullName if empty
         if (!data.fullName && data.uid === fbUser.uid && data.email && data.createdAt) {
           await updateDoc(ref, {
             fullName: safeName,
@@ -88,7 +102,6 @@ async function syncFirestoreProfile(fbUser: FirebaseUser): Promise<void> {
         }
       }
     } catch (err) {
-      // Log structured Firestore error without blocking backend session if Firestore is offline
       try {
         handleFirestoreError(err, OperationType.WRITE, profilePath);
       } catch {
@@ -174,6 +187,44 @@ export function AuthProvider({
     return res.user;
   }, []);
 
+  const syncYouTubeFromCredential = useCallback(
+    async (fbUser: FirebaseUser, accessToken?: string) => {
+      if (!accessToken) {
+        return { connected: false, message: 'No Google OAuth token received for YouTube.' };
+      }
+      try {
+        const res = await apiRequest<{
+          connected: boolean;
+          noChannel?: boolean;
+          message?: string;
+          error?: string;
+          user: AppUser;
+        }>('/api/auth/youtube-sync', {
+          method: 'POST',
+          requireAuth: true,
+          body: { accessToken },
+        });
+        if (res.user) {
+          setUser(res.user);
+          if (res.connected) {
+            await persistFirestoreCustomization(fbUser, res.user.fullName, res.user.photoUrl);
+          }
+        }
+        return {
+          connected: res.connected,
+          noChannel: res.noChannel,
+          message: res.message || res.error,
+        };
+      } catch (err) {
+        return {
+          connected: false,
+          message: err instanceof Error ? err.message : 'Unable to sync YouTube channel.',
+        };
+      }
+    },
+    []
+  );
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       setFirebaseUser(fbUser);
@@ -204,18 +255,23 @@ export function AuthProvider({
         const cred = await signInWithPopup(auth, googleProvider);
         await syncFirestoreProfile(cred.user);
         const loadedUser = await fetchBackendUser();
+
         if (loadedUser) {
           if (onNavigate) {
-            onNavigate(loadedUser.status === 'unregistered' ? 'register' : 'dashboard');
+            onNavigate('dashboard');
           } else {
             onAutoRouteAfterLogin(loadedUser);
           }
         }
       } catch (err: any) {
-        if (err?.code === 'auth/popup-closed-by-user') {
+        if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request') {
           setAuthError('Google sign-in window was closed before completing.');
         } else if (err?.code === 'auth/popup-blocked') {
           setAuthError('Pop-up was blocked by your browser. Please allow pop-ups and try again.');
+        } else if (err?.code === 'auth/unauthorized-domain') {
+          setAuthError(
+            'This domain is not yet authorized in Firebase Authentication for sodacrafttamil-data. Add it under Firebase Console → Authentication → Settings → Authorized domains.'
+          );
         } else {
           setAuthError(err instanceof Error ? err.message : 'Google authentication failed.');
         }
@@ -223,7 +279,85 @@ export function AuthProvider({
         setAuthBusy(false);
       }
     },
-    [fetchBackendUser, onAutoRouteAfterLogin]
+    [fetchBackendUser, onAutoRouteAfterLogin, syncYouTubeFromCredential]
+  );
+
+  const connectYouTubeChannel = useCallback(async () => {
+    setAuthError(null);
+    setAuthBusy(true);
+    try {
+      if (auth.currentUser?.email) {
+        youtubeGoogleProvider.setCustomParameters({
+          prompt: 'consent select_account',
+          include_granted_scopes: 'true',
+          login_hint: auth.currentUser.email,
+        });
+      }
+      const cred = await signInWithPopup(auth, youtubeGoogleProvider);
+      const oauthCredential = GoogleAuthProvider.credentialFromResult(cred);
+      await syncFirestoreProfile(cred.user);
+      await fetchBackendUser();
+      if (!oauthCredential?.accessToken) {
+        return {
+          connected: false,
+          message: 'Please allow YouTube channel permission in the Google sign-in window or link via your @handle below.',
+        };
+      }
+      const syncResult = await syncYouTubeFromCredential(cred.user, oauthCredential.accessToken);
+      await fetchBackendUser();
+      return syncResult;
+    } catch (err: any) {
+      if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request') {
+        return {
+          connected: false,
+          message: 'Google OAuth window was closed. You can link your YouTube channel directly using your @handle or URL.',
+        };
+      }
+      return {
+        connected: false,
+        message:
+          'Google OAuth access was blocked or unavailable for this project. Link your YouTube channel directly using your @handle or URL below.',
+      };
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [fetchBackendUser, syncYouTubeFromCredential]);
+
+  const linkYouTubeChannel = useCallback(
+    async (channelInput: string) => {
+      setAuthError(null);
+      setAuthBusy(true);
+      try {
+        const res = await apiRequest<{
+          connected: boolean;
+          message?: string;
+          error?: string;
+          user: AppUser;
+        }>('/api/auth/youtube-link', {
+          method: 'POST',
+          requireAuth: true,
+          body: { channel: channelInput.trim() },
+        });
+        if (res.user) {
+          setUser(res.user);
+          if (auth.currentUser && res.connected) {
+            await persistFirestoreCustomization(auth.currentUser, res.user.fullName, res.user.photoUrl);
+          }
+        }
+        return {
+          connected: Boolean(res.connected),
+          message: res.message || res.error,
+        };
+      } catch (err) {
+        return {
+          connected: false,
+          message: err instanceof Error ? err.message : 'Unable to link YouTube channel.',
+        };
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    []
   );
 
   const logout = useCallback(async () => {
@@ -254,6 +388,8 @@ export function AuthProvider({
         authError,
         clearAuthError: () => setAuthError(null),
         signInWithGoogle,
+        connectYouTubeChannel,
+        linkYouTubeChannel,
         logout,
         refreshProfile: fetchBackendUser,
         updateProfile,

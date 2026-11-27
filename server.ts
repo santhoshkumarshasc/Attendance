@@ -6,7 +6,15 @@ import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { db, getSetting, initDatabase, setSetting, writeAuditLog } from './server/db.ts';
+import {
+  db,
+  generateNextRegisterNumber,
+  generateNextRollNumber,
+  getSetting,
+  initDatabase,
+  setSetting,
+  writeAuditLog,
+} from './server/db.ts';
 import { issueLiveAttendanceCode, verifyAttendanceCode } from './server/codes.ts';
 import {
   isDiscordConfigured,
@@ -46,6 +54,72 @@ const firebaseAdminAuth = getAuth(firebaseAdminApp);
 
 initDatabase();
 
+const UPLOADS_DIR = path.resolve(process.cwd(), 'data', 'uploads');
+if (!fs.existsSync(UPLOADS_DIR)) {
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+}
+
+function isAllowedImageUrl(rawUrl: string): string | null {
+  const cleaned = rawUrl.trim();
+  if (!cleaned) return '';
+  if (cleaned.length > 1024) return null;
+  if (/^\/uploads\/[a-zA-Z0-9._-]+\.(png|jpe?g|webp|gif)$/i.test(cleaned)) {
+    return cleaned;
+  }
+  if (/^\/assets\/[a-zA-Z0-9/._-]+\.(png|jpe?g|webp|gif|svg)$/i.test(cleaned)) {
+    return cleaned;
+  }
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function slugifyCustomPage(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+}
+
+function formatCustomPage(row: any) {
+  let galleryImages: string[] = [];
+  try {
+    const parsed = JSON.parse(row.gallery_images_json || '[]');
+    if (Array.isArray(parsed)) {
+      galleryImages = parsed.filter((item): item is string => typeof item === 'string' && Boolean(item));
+    }
+  } catch {
+    galleryImages = [];
+  }
+  return {
+    id: Number(row.id),
+    slug: String(row.slug),
+    title: String(row.title),
+    subtitle: String(row.subtitle || ''),
+    navLabel: String(row.nav_label || row.title),
+    category: String(row.category || 'Custom'),
+    coverImageUrl: String(row.cover_image_url || ''),
+    content: String(row.content || ''),
+    galleryImages,
+    ctaLabel: String(row.cta_label || ''),
+    ctaUrl: String(row.cta_url || ''),
+    isPublished: row.is_published !== 0,
+    showInNav: row.show_in_nav !== 0,
+    sortOrder: Number(row.sort_order || 0),
+    createdBy: String(row.created_by || ''),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
 interface DbUser {
   id: string;
   full_name: string;
@@ -66,6 +140,12 @@ interface DbUser {
   avatar_frame: string;
   show_handle_public: number;
   show_game_public: number;
+  youtube_channel_id: string;
+  youtube_channel_title: string;
+  youtube_channel_handle: string;
+  youtube_channel_avatar: string;
+  youtube_channel_url: string;
+  youtube_subscriber_count: number;
   registered_at: string | null;
   created_at: string;
   updated_at: string;
@@ -75,7 +155,14 @@ interface AuthedRequest extends Request {
   user?: DbUser;
 }
 
-const BOOTSTRAPPED_ADMIN_EMAILS = new Set(['teamsodacrafttamil@gmail.com']);
+const BOOTSTRAPPED_ADMIN_EMAILS = new Set([
+  'rtmgamertamil@gmail.com',
+  'teamsodacrafttamil@gmail.com',
+  ...(process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean),
+]);
 
 // Sliding window rate limiter
 function createRateLimiter(maxRequests: number, windowMs: number) {
@@ -138,6 +225,12 @@ function formatUserPublic(u: DbUser) {
     avatarFrame: safeFrame as 'none' | 'accent' | 'gold' | 'glow',
     showHandlePublic: u.show_handle_public !== 0,
     showGamePublic: u.show_game_public !== 0,
+    youtubeChannelId: u.youtube_channel_id || '',
+    youtubeChannelTitle: u.youtube_channel_title || '',
+    youtubeChannelHandle: u.youtube_channel_handle || '',
+    youtubeChannelAvatar: u.youtube_channel_avatar || '',
+    youtubeChannelUrl: u.youtube_channel_url || '',
+    youtubeSubscriberCount: Number(u.youtube_subscriber_count || 0),
     registeredAt: u.registered_at,
     createdAt: u.created_at,
   };
@@ -174,48 +267,72 @@ function computeAchievements(u: DbUser, totalAttended: number, streak: number) {
     {
       id: 'first-stream',
       label: 'First Check-In',
+      badgeTitle: 'Rookie Flame',
+      tier: 'bronze' as const,
+      icon: 'first-stream',
       description: 'Marked attendance on your first livestream',
       unlocked: totalAttended >= 1,
     },
     {
       id: 'regular',
       label: 'Stream Regular',
+      badgeTitle: 'Silver Regular',
+      tier: 'silver' as const,
+      icon: 'regular',
       description: 'Attended 5 or more community livestreams',
       unlocked: totalAttended >= 5,
     },
     {
       id: 'veteran',
       label: 'Stream Veteran',
+      badgeTitle: 'Golden Veteran',
+      tier: 'gold' as const,
+      icon: 'veteran',
       description: 'Attended 10 or more community livestreams',
       unlocked: totalAttended >= 10,
     },
     {
       id: 'streak-3',
       label: 'Hot Streak',
+      badgeTitle: 'Streak Igniter',
+      tier: 'crimson' as const,
+      icon: 'streak-3',
       description: 'Reached a 3-livestream attendance streak',
       unlocked: streak >= 3,
     },
     {
       id: 'streak-7',
       label: 'Unstoppable',
+      badgeTitle: 'Unbroken Legend',
+      tier: 'gold' as const,
+      icon: 'streak-7',
       description: 'Reached a 7-livestream attendance streak',
       unlocked: streak >= 7,
     },
     {
       id: 'centurion',
       label: '100 Points Club',
+      badgeTitle: 'Centurion Crest',
+      tier: 'emerald' as const,
+      icon: 'centurion',
       description: 'Earned 100+ verified attendance points',
       unlocked: u.points >= 100,
     },
     {
-      id: 'verified-id',
-      label: 'Verified Squad ID',
-      description: 'Approved member with Register & Roll Numbers',
-      unlocked: u.status === 'approved' && Boolean(u.register_number),
+      id: 'youtube-connected',
+      label: 'YouTube Connected',
+      badgeTitle: 'Channel Verified',
+      tier: 'crimson' as const,
+      icon: 'youtube',
+      description: 'Connected your YouTube channel from your Google account',
+      unlocked: Boolean(u.youtube_channel_id),
     },
     {
       id: 'styled-profile',
       label: 'Profile Styled',
+      badgeTitle: 'Identity Crafter',
+      tier: 'silver' as const,
+      icon: 'styled',
       description: 'Customized your gaming handle, game, or bio',
       unlocked: Boolean(u.gaming_handle || u.favorite_game || u.bio),
     },
@@ -232,6 +349,43 @@ async function getOptionalAuthUserId(req: Request): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+function isFullNameTaken(candidate: string, excludeUserId?: string): boolean {
+  const cleaned = candidate.trim();
+  const row = excludeUserId
+    ? db
+        .prepare(
+          "SELECT id FROM users WHERE (LOWER(full_name) = LOWER(?) OR (youtube_channel_title != '' AND LOWER(youtube_channel_title) = LOWER(?))) AND id != ?"
+        )
+        .get(cleaned, cleaned, excludeUserId)
+    : db
+        .prepare(
+          "SELECT id FROM users WHERE LOWER(full_name) = LOWER(?) OR (youtube_channel_title != '' AND LOWER(youtube_channel_title) = LOWER(?))"
+        )
+        .get(cleaned, cleaned);
+  return Boolean(row);
+}
+
+function ensureUniqueFullName(baseName: string, email: string, excludeUserId?: string): string {
+  const cleaned = (baseName || email.split('@')[0] || 'YouTube Viewer').trim().slice(0, 90) || 'YouTube Viewer';
+  if (!isFullNameTaken(cleaned, excludeUserId)) {
+    return cleaned;
+  }
+  const emailTag = (email.split('@')[0] || 'user').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 20);
+  if (emailTag) {
+    const withEmail = `${cleaned.slice(0, 74)} (${emailTag})`;
+    if (!isFullNameTaken(withEmail, excludeUserId)) {
+      return withEmail;
+    }
+  }
+  for (let i = 2; i < 1000; i++) {
+    const candidate = `${cleaned.slice(0, 88)} #${i}`;
+    if (!isFullNameTaken(candidate, excludeUserId)) {
+      return candidate;
+    }
+  }
+  return `${cleaned.slice(0, 80)} #${Date.now().toString(36).slice(-5)}`;
 }
 
 async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
@@ -251,7 +405,7 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
 
     const uid = decoded.uid;
     const email = decoded.email.toLowerCase();
-    const name = (decoded.name || email.split('@')[0] || 'Community Member').slice(0, 120);
+    const name = (decoded.name || email.split('@')[0] || 'YouTube Viewer').slice(0, 120);
     const picture = (decoded.picture || '').slice(0, 1024);
     const now = new Date().toISOString();
 
@@ -260,24 +414,96 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
     const role: 'admin' | 'member' = isBootAdmin ? 'admin' : 'member';
 
     if (!user) {
-      const generated = generateNextCommunityIds();
-      db.prepare(`
-        INSERT INTO users (id, full_name, email, photo_url, status, role, points, register_number, roll_number, registered_at, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 'approved', ?, 0, ?, ?, ?, ?, ?)
-      `).run(uid, name, email, picture, role, generated.registerNumber, generated.rollNumber, now, now, now);
-      user = db.prepare('SELECT * FROM users WHERE id = ?').get(uid) as DbUser;
+      // Check if this verified email already has an account under a previous UID (e.g. Firebase project migration)
+      const existingByEmail = db
+        .prepare('SELECT * FROM users WHERE LOWER(email) = ?')
+        .get(email) as DbUser | undefined;
+
+      if (existingByEmail) {
+        const preservedRole: 'admin' | 'member' = isBootAdmin ? 'admin' : existingByEmail.role;
+        const preservedStatus = existingByEmail.status === 'suspended' ? 'suspended' : 'approved';
+        const ensuredRoll =
+          existingByEmail.roll_number && existingByEmail.roll_number.trim()
+            ? existingByEmail.roll_number
+            : generateNextRollNumber();
+        const ensuredReg =
+          existingByEmail.register_number && existingByEmail.register_number.trim()
+            ? existingByEmail.register_number
+            : generateNextRegisterNumber();
+        const tempEmail = `migrating-${existingByEmail.id}-${Date.now()}@local.invalid`;
+
+        db.transaction(() => {
+          db.prepare('UPDATE users SET email = ? WHERE id = ?').run(tempEmail, existingByEmail.id);
+          db.prepare(`
+            INSERT INTO users (
+              id, full_name, email, photo_url, register_number, roll_number, status, role, points,
+              bio, gaming_handle, card_theme, favorite_game, squad_tag, discord_tag, accent_color,
+              avatar_frame, show_handle_public, show_game_public,
+              youtube_channel_id, youtube_channel_title, youtube_channel_handle,
+              youtube_channel_avatar, youtube_channel_url, youtube_subscriber_count,
+              registered_at, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            uid,
+            existingByEmail.full_name,
+            email,
+            existingByEmail.photo_url || picture,
+            ensuredReg,
+            ensuredRoll,
+            preservedStatus,
+            preservedRole,
+            existingByEmail.points,
+            existingByEmail.bio || '',
+            existingByEmail.gaming_handle || '',
+            existingByEmail.card_theme || 'black',
+            existingByEmail.favorite_game || '',
+            existingByEmail.squad_tag || '',
+            existingByEmail.discord_tag || '',
+            existingByEmail.accent_color || 'red',
+            existingByEmail.avatar_frame || 'none',
+            existingByEmail.show_handle_public ?? 1,
+            existingByEmail.show_game_public ?? 1,
+            existingByEmail.youtube_channel_id || '',
+            existingByEmail.youtube_channel_title || '',
+            existingByEmail.youtube_channel_handle || '',
+            existingByEmail.youtube_channel_avatar || '',
+            existingByEmail.youtube_channel_url || '',
+            existingByEmail.youtube_subscriber_count || 0,
+            existingByEmail.registered_at,
+            existingByEmail.created_at,
+            now
+          );
+          db.prepare('UPDATE attendance_records SET user_id = ? WHERE user_id = ?').run(uid, existingByEmail.id);
+          db.prepare('UPDATE community_poll_votes SET user_id = ? WHERE user_id = ?').run(uid, existingByEmail.id);
+          db.prepare('DELETE FROM users WHERE id = ?').run(existingByEmail.id);
+        })();
+        user = db.prepare('SELECT * FROM users WHERE id = ?').get(uid) as DbUser;
+      } else {
+        const uniqueName = ensureUniqueFullName(name, email);
+        const autoRoll = generateNextRollNumber();
+        const autoReg = generateNextRegisterNumber();
+        db.prepare(`
+          INSERT INTO users (id, full_name, email, photo_url, status, role, points, register_number, roll_number, registered_at, created_at, updated_at)
+          VALUES (?, ?, ?, ?, 'approved', ?, 0, ?, ?, ?, ?, ?)
+        `).run(uid, uniqueName, email, picture, role, autoReg, autoRoll, now, now, now);
+        user = db.prepare('SELECT * FROM users WHERE id = ?').get(uid) as DbUser;
+      }
     } else {
-      const generated = generateNextCommunityIds();
+      const preservedRole: 'admin' | 'member' = isBootAdmin ? 'admin' : user.role;
+      const preservedStatus = user.status === 'suspended' ? 'suspended' : 'approved';
+      const ensuredRoll = user.roll_number && user.roll_number.trim() ? user.roll_number : generateNextRollNumber();
+      const ensuredReg =
+        user.register_number && user.register_number.trim() ? user.register_number : generateNextRegisterNumber();
       db.prepare(`
         UPDATE users
         SET photo_url = CASE WHEN photo_url = '' THEN ? ELSE photo_url END,
+            roll_number = ?,
+            register_number = ?,
             role = ?,
-            status = 'approved',
-            register_number = COALESCE(register_number, ?),
-            roll_number = COALESCE(roll_number, ?),
+            status = ?,
             updated_at = ?
         WHERE id = ?
-      `).run(picture || '', role, generated.registerNumber, generated.rollNumber, now, uid);
+      `).run(picture || '', ensuredRoll, ensuredReg, preservedRole, preservedStatus, now, uid);
       user = db.prepare('SELECT * FROM users WHERE id = ?').get(uid) as DbUser;
     }
 
@@ -328,7 +554,6 @@ function calculateStreak(userId: string): number {
 
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '256kb' }));
 
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -336,6 +561,84 @@ app.use((_req, res, next) => {
   next();
 });
 
+// Serve locally uploaded images safely
+app.get('/uploads/:filename', (req, res) => {
+  const filename = String(req.params.filename || '');
+  if (!/^[a-zA-Z0-9._-]+\.(png|jpe?g|webp|gif)$/i.test(filename)) {
+    res.status(404).end();
+    return;
+  }
+  const filePath = path.resolve(UPLOADS_DIR, filename);
+  if (!filePath.startsWith(UPLOADS_DIR + path.sep) || !fs.existsSync(filePath)) {
+    res.status(404).end();
+    return;
+  }
+  const ext = path.extname(filename).toLowerCase();
+  const mime =
+    ext === '.png'
+      ? 'image/png'
+      : ext === '.webp'
+      ? 'image/webp'
+      : ext === '.gif'
+      ? 'image/gif'
+      : 'image/jpeg';
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.sendFile(filePath);
+});
+
+// Upload local image (available to signed-in users for avatars & admins for custom pages)
+app.post(
+  '/api/uploads/image',
+  apiRateLimiter,
+  express.json({ limit: '7mb' }),
+  requireAuth,
+  (req: AuthedRequest, res) => {
+    const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
+    const match = dataUrl.match(/^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$/i);
+    if (!match) {
+      res.status(400).json({ error: 'Please upload a valid PNG, JPG, WEBP, or GIF image file.' });
+      return;
+    }
+
+    const rawExt = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
+      res.status(400).json({ error: 'Image size must be 5 MB or smaller.' });
+      return;
+    }
+
+    // Verify image file magic bytes
+    const isPng = buffer.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    const isJpg = buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+    const isGif = buffer.subarray(0, 4).toString('ascii') === 'GIF8';
+    const isWebp =
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+
+    if (
+      (rawExt === 'png' && !isPng) ||
+      (rawExt === 'jpg' && !isJpg) ||
+      (rawExt === 'gif' && !isGif) ||
+      (rawExt === 'webp' && !isWebp)
+    ) {
+      res.status(400).json({ error: 'Uploaded file does not match a valid image signature.' });
+      return;
+    }
+
+    const filename = `img-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${rawExt}`;
+    const targetPath = path.join(UPLOADS_DIR, filename);
+    fs.writeFileSync(targetPath, buffer);
+
+    res.status(201).json({
+      url: `/uploads/${filename}`,
+      filename,
+      bytes: buffer.length,
+    });
+  }
+);
+
+app.use(express.json({ limit: '256kb' }));
 app.use('/api', apiRateLimiter);
 
 // Health & integration status (public, no secrets exposed)
@@ -442,6 +745,12 @@ app.get('/api/leaderboard', (req, res) => {
           u.avatar_frame,
           u.show_handle_public,
           u.show_game_public,
+          u.youtube_channel_id,
+          u.youtube_channel_title,
+          u.youtube_channel_handle,
+          u.youtube_channel_avatar,
+          u.youtube_channel_url,
+          u.youtube_subscriber_count,
           u.points as total_points,
           COUNT(a.id) as streams_attended,
           COALESCE(SUM(a.points_awarded), 0) as period_points
@@ -469,6 +778,12 @@ app.get('/api/leaderboard', (req, res) => {
           u.avatar_frame,
           u.show_handle_public,
           u.show_game_public,
+          u.youtube_channel_id,
+          u.youtube_channel_title,
+          u.youtube_channel_handle,
+          u.youtube_channel_avatar,
+          u.youtube_channel_url,
+          u.youtube_subscriber_count,
           u.points as total_points,
           COUNT(a.id) as streams_attended,
           u.points as period_points
@@ -482,8 +797,13 @@ app.get('/api/leaderboard', (req, res) => {
       .all();
   }
 
+  const totalTrackedRow = db
+    .prepare("SELECT COUNT(*) as c FROM users WHERE status = 'approved'")
+    .get() as { c: number };
+
   res.json({
     period,
+    totalTracked: Number(totalTrackedRow?.c || rows.length),
     entries: rows.map((r, index) => {
       const safeTheme = r.card_theme === 'white' || r.card_theme === 'red' ? r.card_theme : 'black';
       const safeAccent =
@@ -497,11 +817,13 @@ app.get('/api/leaderboard', (req, res) => {
         r.avatar_frame === 'accent' || r.avatar_frame === 'gold' || r.avatar_frame === 'glow'
           ? r.avatar_frame
           : 'none';
+      const displayTitle = r.youtube_channel_title || r.full_name;
+      const displayAvatar = r.youtube_channel_avatar || r.photo_url;
       return {
         rank: index + 1,
         memberId: r.id,
-        fullName: r.full_name,
-        photoUrl: r.photo_url,
+        fullName: displayTitle,
+        photoUrl: displayAvatar,
         gamingHandle: r.show_handle_public === 0 ? '' : r.gaming_handle || '',
         favoriteGame: r.show_game_public === 0 ? '' : r.favorite_game || '',
         squadTag: r.squad_tag || '',
@@ -509,6 +831,12 @@ app.get('/api/leaderboard', (req, res) => {
         cardTheme: safeTheme,
         accentColor: safeAccent,
         avatarFrame: safeFrame,
+        youtubeChannelId: r.youtube_channel_id || '',
+        youtubeChannelTitle: r.youtube_channel_title || '',
+        youtubeChannelHandle: r.youtube_channel_handle || '',
+        youtubeChannelAvatar: r.youtube_channel_avatar || '',
+        youtubeChannelUrl: r.youtube_channel_url || '',
+        youtubeSubscriberCount: Number(r.youtube_subscriber_count || 0),
         rankTier: computeRankTier(Number(r.total_points || 0)).name,
         streamsAttended: Number(r.streams_attended || 0),
         points: Number(r.period_points || 0),
@@ -586,6 +914,12 @@ app.get('/api/community', async (req, res) => {
         u.avatar_frame,
         u.show_handle_public,
         u.show_game_public,
+        u.youtube_channel_id,
+        u.youtube_channel_title,
+        u.youtube_channel_handle,
+        u.youtube_channel_avatar,
+        u.youtube_channel_url,
+        u.youtube_subscriber_count,
         u.points,
         COUNT(a.id) as streams_attended
       FROM users u
@@ -623,8 +957,8 @@ app.get('/api/community', async (req, res) => {
           : 'none';
       return {
         memberId: r.id,
-        fullName: r.full_name,
-        photoUrl: r.photo_url,
+        fullName: r.youtube_channel_title || r.full_name,
+        photoUrl: r.youtube_channel_avatar || r.photo_url,
         gamingHandle: r.show_handle_public === 0 ? '' : r.gaming_handle || '',
         favoriteGame: r.show_game_public === 0 ? '' : r.favorite_game || '',
         squadTag: r.squad_tag || '',
@@ -632,6 +966,12 @@ app.get('/api/community', async (req, res) => {
         cardTheme: safeTheme,
         accentColor: safeAccent,
         avatarFrame: safeFrame,
+        youtubeChannelId: r.youtube_channel_id || '',
+        youtubeChannelTitle: r.youtube_channel_title || '',
+        youtubeChannelHandle: r.youtube_channel_handle || '',
+        youtubeChannelAvatar: r.youtube_channel_avatar || '',
+        youtubeChannelUrl: r.youtube_channel_url || '',
+        youtubeSubscriberCount: Number(r.youtube_subscriber_count || 0),
         points: Number(r.points || 0),
         streamsAttended: Number(r.streams_attended || 0),
         rankTier: computeRankTier(Number(r.points || 0)).name,
@@ -691,6 +1031,373 @@ app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {
   res.json({ user: formatUserPublic(req.user!) });
 });
 
+// Sync YouTube Channel from authenticated Google OAuth access token
+app.post('/api/auth/youtube-sync', requireAuth, async (req: AuthedRequest, res) => {
+  const user = req.user!;
+  const accessToken = typeof req.body?.accessToken === 'string' ? req.body.accessToken.trim() : '';
+  if (!accessToken) {
+    res.status(400).json({ error: 'Google OAuth access token is required to fetch your YouTube channel.' });
+    return;
+  }
+
+  try {
+    const ytRes = await fetch(
+      'https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true',
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      }
+    );
+
+    if (!ytRes.ok) {
+      let reason = '';
+      try {
+        const errJson = (await ytRes.json()) as any;
+        reason = String(
+          errJson?.error?.errors?.[0]?.reason ||
+            errJson?.error?.details?.[0]?.reason ||
+            errJson?.error?.status ||
+            ''
+        );
+      } catch {
+        reason = '';
+      }
+
+      const isApiDisabled =
+        reason === 'accessNotConfigured' || reason === 'SERVICE_DISABLED' || ytRes.status === 403;
+      res.json({
+        connected: false,
+        message: isApiDisabled
+          ? 'Google YouTube OAuth requires YouTube Data API v3 to be enabled in the Firebase project. You can link your YouTube channel immediately below using your @handle or URL.'
+          : 'Unable to read your YouTube channel from Google OAuth. Please link your YouTube channel using your @handle or URL below.',
+        user: formatUserPublic(user),
+      });
+      return;
+    }
+
+    const ytData = (await ytRes.json()) as {
+      items?: Array<{
+        id: string;
+        snippet?: {
+          title?: string;
+          customUrl?: string;
+          thumbnails?: {
+            high?: { url?: string };
+            medium?: { url?: string };
+            default?: { url?: string };
+          };
+        };
+        statistics?: {
+          subscriberCount?: string;
+        };
+      }>;
+    };
+
+    const channel = ytData.items?.[0];
+    if (!channel) {
+      res.json({
+        connected: false,
+        noChannel: true,
+        message: 'No YouTube channel was found on this Google account.',
+        user: formatUserPublic(user),
+      });
+      return;
+    }
+
+    const channelId = String(channel.id || '').slice(0, 128);
+    const channelTitle = String(channel.snippet?.title || user.full_name).trim().slice(0, 120);
+    const rawHandle = String(channel.snippet?.customUrl || '').trim();
+    const channelHandle = rawHandle
+      ? (rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`).slice(0, 64)
+      : '';
+    const channelAvatar = String(
+      channel.snippet?.thumbnails?.high?.url ||
+        channel.snippet?.thumbnails?.medium?.url ||
+        channel.snippet?.thumbnails?.default?.url ||
+        user.photo_url ||
+        ''
+    ).slice(0, 1024);
+    const channelUrl = channelHandle
+      ? `https://www.youtube.com/${channelHandle}`
+      : `https://www.youtube.com/channel/${channelId}`;
+    const subscriberCount = Number.parseInt(channel.statistics?.subscriberCount || '0', 10) || 0;
+    const now = new Date().toISOString();
+
+    const dupChannel = db
+      .prepare(`
+        SELECT id FROM users
+        WHERE id != ? AND (
+          (youtube_channel_id != '' AND LOWER(youtube_channel_id) = LOWER(?))
+          OR (? != '' AND youtube_channel_handle != '' AND LOWER(youtube_channel_handle) = LOWER(?))
+        )
+      `)
+      .get(user.id, channelId, channelHandle, channelHandle);
+    if (dupChannel) {
+      res.status(409).json({
+        connected: false,
+        error: 'This YouTube channel is already connected to another account.',
+        user: formatUserPublic(user),
+      });
+      return;
+    }
+
+    const nextFullName = ensureUniqueFullName(channelTitle || user.full_name, user.email, user.id);
+
+    db.prepare(`
+      UPDATE users
+      SET full_name = ?,
+          photo_url = CASE WHEN ? != '' THEN ? ELSE photo_url END,
+          youtube_channel_id = ?,
+          youtube_channel_title = ?,
+          youtube_channel_handle = ?,
+          youtube_channel_avatar = ?,
+          youtube_channel_url = ?,
+          youtube_subscriber_count = ?,
+          updated_at = ?
+      WHERE id = ?
+    `).run(
+      nextFullName,
+      channelAvatar,
+      channelAvatar,
+      channelId,
+      channelTitle,
+      channelHandle,
+      channelAvatar,
+      channelUrl,
+      subscriberCount,
+      now,
+      user.id
+    );
+
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as DbUser;
+    res.json({
+      connected: true,
+      message: `Connected YouTube channel ${channelTitle}${channelHandle ? ` (${channelHandle})` : ''}.`,
+      user: formatUserPublic(updated),
+    });
+  } catch (err) {
+    console.error('YouTube sync error:', err);
+    res.status(500).json({
+      connected: false,
+      error: 'Failed to connect YouTube channel from Google account.',
+      user: formatUserPublic(user),
+    });
+  }
+});
+
+// Connect/link a member's YouTube channel by @handle, URL, or UC... Channel ID
+app.post('/api/auth/youtube-link', requireAuth, async (req: AuthedRequest, res) => {
+  const user = req.user!;
+  const rawInput = typeof req.body?.channel === 'string' ? req.body.channel.trim() : '';
+  if (!rawInput) {
+    res.status(400).json({ error: 'Please enter your YouTube @handle, channel URL, or Channel ID.' });
+    return;
+  }
+
+  let channelIdQuery = '';
+  let handleQuery = '';
+
+  const directChannelMatch = rawInput.match(/^(UC[A-Za-z0-9_-]{18,32})$/);
+  const urlChannelMatch = rawInput.match(
+    /^https?:\/\/(?:www\.|m\.)?youtube\.com\/channel\/(UC[A-Za-z0-9_-]{18,32})(?:[/?#].*)?$/i
+  );
+  const urlHandleMatch = rawInput.match(
+    /^https?:\/\/(?:www\.|m\.)?youtube\.com\/@([A-Za-z0-9_.-]{2,64})(?:[/?#].*)?$/i
+  );
+  const directHandleMatch = rawInput.match(/^@?([A-Za-z0-9_.-]{2,64})$/);
+
+  if (directChannelMatch) {
+    channelIdQuery = directChannelMatch[1];
+  } else if (urlChannelMatch) {
+    channelIdQuery = urlChannelMatch[1];
+  } else if (urlHandleMatch) {
+    handleQuery = urlHandleMatch[1];
+  } else if (directHandleMatch) {
+    handleQuery = directHandleMatch[1];
+  } else {
+    res.status(400).json({
+      error: 'Enter a valid YouTube @handle (e.g. @SodaCraftTamil), channel URL, or UC... Channel ID.',
+    });
+    return;
+  }
+
+  try {
+    let channelId = channelIdQuery;
+    let channelHandle = handleQuery ? `@${handleQuery}` : '';
+    let channelTitle = '';
+    let channelAvatar = '';
+    let subscriberCount = 0;
+
+    const apiKey = (process.env.YOUTUBE_API_KEY || '').trim();
+    if (apiKey) {
+      const apiUrl = channelIdQuery
+        ? `https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&id=${encodeURIComponent(
+            channelIdQuery
+          )}&key=${encodeURIComponent(apiKey)}`
+        : `https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&forHandle=${encodeURIComponent(
+            handleQuery
+          )}&key=${encodeURIComponent(apiKey)}`;
+
+      const apiRes = await fetch(apiUrl);
+      if (apiRes.ok) {
+        const apiData = (await apiRes.json()) as any;
+        const item = apiData?.items?.[0];
+        if (item) {
+          channelId = String(item.id || channelId).slice(0, 128);
+          channelTitle = String(item.snippet?.title || '').trim().slice(0, 120);
+          const customUrl = String(item.snippet?.customUrl || '').trim();
+          if (customUrl) {
+            channelHandle = (customUrl.startsWith('@') ? customUrl : `@${customUrl}`).slice(0, 64);
+          }
+          channelAvatar = String(
+            item.snippet?.thumbnails?.high?.url ||
+              item.snippet?.thumbnails?.medium?.url ||
+              item.snippet?.thumbnails?.default?.url ||
+              ''
+          ).slice(0, 1024);
+          subscriberCount = Number.parseInt(item.statistics?.subscriberCount || '0', 10) || 0;
+        }
+      }
+    }
+
+    if (!channelTitle) {
+      const targetUrl = channelIdQuery
+        ? `https://www.youtube.com/channel/${encodeURIComponent(channelIdQuery)}`
+        : `https://www.youtube.com/@${encodeURIComponent(handleQuery)}`;
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const pageRes = await fetch(targetUrl, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; SodaCraftTamilPortal/1.0)',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+      });
+      clearTimeout(timer);
+
+      if (!pageRes.ok) {
+        res.status(404).json({
+          error: 'YouTube channel was not found. Double-check the @handle, URL, or Channel ID.',
+        });
+        return;
+      }
+
+      const html = await pageRes.text();
+      const titleMatch =
+        html.match(/<meta\s+property=["']og:title["']\s+content=["']([^"']+)["']/i) ||
+        html.match(/<meta\s+content=["']([^"']+)["']\s+property=["']og:title["']/i);
+      const imageMatch =
+        html.match(/<meta\s+property=["']og:image["']\s+content=["']([^"']+)["']/i) ||
+        html.match(/<meta\s+content=["']([^"']+)["']\s+property=["']og:image["']/i);
+      const canonicalMatch = html.match(
+        /<link\s+rel=["']canonical["']\s+href=["']https:\/\/www\.youtube\.com\/channel\/(UC[A-Za-z0-9_-]{18,32})["']/i
+      );
+      const externalIdMatch = html.match(/"externalId":"(UC[A-Za-z0-9_-]{18,32})"/);
+
+      if (titleMatch?.[1]) {
+        channelTitle = titleMatch[1]
+          .replace(/&amp;/g, '&')
+          .replace(/&quot;/g, '"')
+          .replace(/&#39;/g, "'")
+          .replace(/\s*-\s*YouTube$/i, '')
+          .trim()
+          .slice(0, 120);
+      }
+      if (!channelId) {
+        channelId = (canonicalMatch?.[1] || externalIdMatch?.[1] || '').slice(0, 128);
+      }
+      const rawImg = imageMatch?.[1]?.trim() || '';
+      if (rawImg && /^https:\/\/yt3\.(googleusercontent\.com|ggpht\.com)\//.test(rawImg)) {
+        channelAvatar = rawImg.slice(0, 1024);
+      }
+    }
+
+    if (!channelTitle && !channelId) {
+      res.status(404).json({
+        error: 'Could not verify that YouTube channel. Please check the @handle or Channel ID.',
+      });
+      return;
+    }
+
+    const finalTitle = channelTitle || channelHandle || channelId;
+    const finalId = channelId || `yt:${channelHandle.replace(/^@/, '').toLowerCase()}`;
+    const channelUrl = channelHandle
+      ? `https://www.youtube.com/${channelHandle}`
+      : `https://www.youtube.com/channel/${finalId}`;
+    const now = new Date().toISOString();
+
+    const dupChannel = db
+      .prepare(`
+        SELECT id FROM users
+        WHERE id != ? AND (
+          (youtube_channel_id != '' AND LOWER(youtube_channel_id) = LOWER(?))
+          OR (? != '' AND youtube_channel_handle != '' AND LOWER(youtube_channel_handle) = LOWER(?))
+        )
+      `)
+      .get(user.id, finalId, channelHandle, channelHandle);
+    if (dupChannel) {
+      res.status(409).json({
+        error: 'This YouTube channel is already linked to another member account. Duplicate accounts for the same channel are not allowed.',
+      });
+      return;
+    }
+
+    const dupSameName = db
+      .prepare('SELECT id FROM users WHERE id != ? AND (LOWER(full_name) = LOWER(?) OR (youtube_channel_title != \'\' AND LOWER(youtube_channel_title) = LOWER(?)))')
+      .get(user.id, finalTitle, finalTitle);
+    if (dupSameName && !channelHandle) {
+      res.status(409).json({
+        error: 'An account with this exact channel name already exists.',
+      });
+      return;
+    }
+
+    const uniqueFullName = ensureUniqueFullName(
+      dupSameName && channelHandle ? `${finalTitle} (${channelHandle})` : finalTitle,
+      user.email,
+      user.id
+    );
+
+    db.prepare(`
+      UPDATE users
+      SET full_name = ?,
+          photo_url = CASE WHEN ? != '' THEN ? ELSE photo_url END,
+          youtube_channel_id = ?,
+          youtube_channel_title = ?,
+          youtube_channel_handle = ?,
+          youtube_channel_avatar = ?,
+          youtube_channel_url = ?,
+          youtube_subscriber_count = ?,
+          updated_at = ?
+      WHERE id = ?
+    `).run(
+      uniqueFullName,
+      channelAvatar,
+      channelAvatar,
+      finalId,
+      uniqueFullName,
+      channelHandle,
+      channelAvatar,
+      channelUrl,
+      subscriberCount,
+      now,
+      user.id
+    );
+
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as DbUser;
+    res.json({
+      connected: true,
+      message: `Connected YouTube channel ${finalTitle}${channelHandle ? ` (${channelHandle})` : ''}.`,
+      user: formatUserPublic(updated),
+    });
+  } catch (err) {
+    console.error('YouTube handle link error:', err);
+    res.status(500).json({ error: 'Unable to look up YouTube channel right now.' });
+  }
+});
+
 // Customize authenticated member's own profile
 app.patch('/api/profile', requireAuth, (req: AuthedRequest, res) => {
   const user = req.user!;
@@ -702,26 +1409,27 @@ app.patch('/api/profile', requireAuth, (req: AuthedRequest, res) => {
     return;
   }
 
+  if (isFullNameTaken(rawFullName, user.id)) {
+    res.status(409).json({
+      error: 'Display Name is already taken by another account (case-insensitive check). Please choose a unique name.',
+    });
+    return;
+  }
+
   let nextPhotoUrl = user.photo_url;
   if (typeof body.photoUrl === 'string') {
     const cleanedUrl = body.photoUrl.trim();
     if (cleanedUrl === '') {
       nextPhotoUrl = '';
-    } else if (cleanedUrl.length > 1024) {
-      res.status(400).json({ error: 'Avatar URL must be 1024 characters or fewer.' });
-      return;
     } else {
-      try {
-        const parsed = new URL(cleanedUrl);
-        if (parsed.protocol !== 'https:') {
-          res.status(400).json({ error: 'Avatar URL must use HTTPS.' });
-          return;
-        }
-        nextPhotoUrl = parsed.toString();
-      } catch {
-        res.status(400).json({ error: 'Please enter a valid HTTPS avatar image URL.' });
+      const safeImage = isAllowedImageUrl(cleanedUrl);
+      if (!safeImage) {
+        res.status(400).json({
+          error: 'Avatar must be a locally uploaded image or a valid HTTPS image URL (max 1024 chars).',
+        });
         return;
       }
+      nextPhotoUrl = safeImage;
     }
   }
 
@@ -902,102 +1610,6 @@ app.delete('/api/profile', requireAuth, (req: AuthedRequest, res) => {
     });
   })();
   res.json({ ok: true });
-});
-
-function generateNextCommunityIds(): { registerNumber: string; rollNumber: string } {
-  const year = new Date().getUTCFullYear();
-  const regPrefix = `SCT-${year}-`;
-  const rollPrefix = 'RL-';
-
-  const rows = db
-    .prepare('SELECT register_number, roll_number FROM users WHERE register_number IS NOT NULL OR roll_number IS NOT NULL')
-    .all() as { register_number: string | null; roll_number: string | null }[];
-
-  let maxRegSeq = 0;
-  let maxRollSeq = 0;
-  const existingRegs = new Set<string>();
-  const existingRolls = new Set<string>();
-
-  for (const r of rows) {
-    if (r.register_number) {
-      const upper = r.register_number.toUpperCase();
-      existingRegs.add(upper);
-      const match = upper.match(/(\d+)$/);
-      if (match && upper.startsWith(regPrefix)) {
-        const num = Number.parseInt(match[1], 10);
-        if (Number.isFinite(num) && num > maxRegSeq) maxRegSeq = num;
-      }
-    }
-    if (r.roll_number) {
-      const upper = r.roll_number.toUpperCase();
-      existingRolls.add(upper);
-      const match = upper.match(/(\d+)$/);
-      if (match && upper.startsWith(rollPrefix)) {
-        const num = Number.parseInt(match[1], 10);
-        if (Number.isFinite(num) && num > maxRollSeq) maxRollSeq = num;
-      }
-    }
-  }
-
-  let nextRegSeq = maxRegSeq + 1;
-  let registerNumber = `${regPrefix}${String(nextRegSeq).padStart(4, '0')}`;
-  while (existingRegs.has(registerNumber)) {
-    nextRegSeq++;
-    registerNumber = `${regPrefix}${String(nextRegSeq).padStart(4, '0')}`;
-  }
-
-  let nextRollSeq = maxRollSeq + 1;
-  let rollNumber = `${rollPrefix}${String(nextRollSeq).padStart(4, '0')}`;
-  while (existingRolls.has(rollNumber)) {
-    nextRollSeq++;
-    rollNumber = `${rollPrefix}${String(nextRollSeq).padStart(4, '0')}`;
-  }
-
-  return { registerNumber, rollNumber };
-}
-
-// Custom registration (Server auto-generates unique Register Number & Roll Number; edit only by Admin)
-app.post('/api/register', requireAuth, (req: AuthedRequest, res) => {
-  const user = req.user!;
-  if (user.status !== 'unregistered' && user.status !== 'rejected') {
-    res.status(400).json({
-      error: 'Your account is already registered. Only an administrator can edit Register or Roll Numbers.',
-    });
-    return;
-  }
-
-  const rawFullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim() : user.full_name;
-  if (!rawFullName || rawFullName.length < 2 || rawFullName.length > 100) {
-    res.status(400).json({ error: 'Full Name must be between 2 and 100 characters.' });
-    return;
-  }
-
-  const autoApprove = getSetting('auto_approve_registrations', 'true') === 'true';
-  const nextStatus = autoApprove || user.role === 'admin' ? 'approved' : 'pending';
-  const now = new Date().toISOString();
-
-  const updated = db.transaction(() => {
-    // Preserve existing IDs if re-submitting after rejection, otherwise auto-generate unique IDs
-    const generated = generateNextCommunityIds();
-    const assignedReg = user.register_number || generated.registerNumber;
-    const assignedRoll = user.roll_number || generated.rollNumber;
-
-    db.prepare(`
-      UPDATE users
-      SET full_name = ?, register_number = ?, roll_number = ?, status = ?, registered_at = ?, updated_at = ?
-      WHERE id = ?
-    `).run(rawFullName, assignedReg, assignedRoll, nextStatus, now, now, user.id);
-
-    return db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as DbUser;
-  })();
-
-  res.status(201).json({
-    user: formatUserPublic(updated),
-    message:
-      nextStatus === 'approved'
-        ? `Registration approved! Assigned Register No ${updated.register_number} and Roll No ${updated.roll_number}.`
-        : `Registration submitted with Register No ${updated.register_number} and Roll No ${updated.roll_number}. Pending admin approval.`,
-  });
 });
 
 // User dashboard stats & recent activity
@@ -1183,6 +1795,13 @@ app.post('/api/attendance/mark', attendanceRateLimiter, requireAuth, async (req:
   const pointsToAward = Math.max(1, Number(getSetting('points_per_attendance', '10')) || 10);
   const serverTimestamp = now.toISOString();
 
+  const beforeAttendedCount = (
+    db.prepare('SELECT COUNT(*) as c FROM attendance_records WHERE user_id = ?').get(user.id) as { c: number }
+  ).c;
+  const beforeStreak = calculateStreak(user.id);
+  const beforeBadges = computeAchievements(user, beforeAttendedCount, beforeStreak);
+  const unlockedBeforeIds = new Set(beforeBadges.filter((b) => b.unlocked).map((b) => b.id));
+
   const tx = db.transaction(() => {
     db.prepare(`
       INSERT INTO attendance_records (user_id, video_id, points_awarded, source, marked_at, ip_address)
@@ -1206,7 +1825,11 @@ app.post('/api/attendance/mark', attendanceRateLimiter, requireAuth, async (req:
     throw err;
   }
 
-  const updatedUser = db.prepare('SELECT points FROM users WHERE id = ?').get(user.id) as { points: number };
+  const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as DbUser;
+  const afterAttendedCount = beforeAttendedCount + 1;
+  const afterStreak = calculateStreak(user.id);
+  const afterBadges = computeAchievements(updatedUser, afterAttendedCount, afterStreak);
+  const newlyUnlockedBadges = afterBadges.filter((b) => b.unlocked && !unlockedBeforeIds.has(b.id));
 
   res.status(201).json({
     message: 'Congratulations! Your Attendance Has Been Successfully Marked.',
@@ -1214,6 +1837,7 @@ app.post('/api/attendance/mark', attendanceRateLimiter, requireAuth, async (req:
     pointsAwarded: pointsToAward,
     totalPoints: updatedUser.points,
     videoId: liveStream.videoId,
+    newlyUnlockedBadges,
   });
 });
 
@@ -1305,8 +1929,33 @@ app.get('/api/admin/overview', requireAuth, requireAdmin, async (_req, res) => {
   }
 
   const recentRegistrations = db
-    .prepare("SELECT * FROM users WHERE status != 'unregistered' ORDER BY registered_at DESC LIMIT 8")
+    .prepare("SELECT * FROM users WHERE status != 'unregistered' ORDER BY COALESCE(registered_at, created_at) DESC LIMIT 8")
     .all() as DbUser[];
+
+  const recentStreamRows = db
+    .prepare(`
+      SELECT l.*, COUNT(a.id) as attendance_count
+      FROM livestreams l
+      LEFT JOIN attendance_records a ON a.video_id = l.video_id
+      GROUP BY l.video_id
+      ORDER BY l.started_at DESC
+      LIMIT 10
+    `)
+    .all() as any[];
+
+  const recentAttendanceRows = db
+    .prepare(`
+      SELECT a.id, a.user_id, a.video_id, a.points_awarded, a.source, a.marked_at,
+             u.full_name, u.email, u.register_number, u.roll_number,
+             u.youtube_channel_title, u.youtube_channel_handle,
+             l.title as stream_title, l.started_at as stream_date
+      FROM attendance_records a
+      INNER JOIN users u ON u.id = a.user_id
+      INNER JOIN livestreams l ON l.video_id = a.video_id
+      ORDER BY a.marked_at DESC
+      LIMIT 12
+    `)
+    .all() as any[];
 
   res.json({
     stats: {
@@ -1319,6 +1968,37 @@ app.get('/api/admin/overview', requireAuth, requireAdmin, async (_req, res) => {
     activeStream,
     activeCodeMeta,
     recentRegistrations: recentRegistrations.map(formatUserPublic),
+    recentLivestreams: recentStreamRows.map((s) => ({
+      videoId: s.video_id,
+      title: s.title,
+      thumbnailUrl: s.thumbnail_url,
+      channelId: s.channel_id,
+      channelName: s.channel_name,
+      channelLogo: s.channel_logo,
+      youtubeUrl: s.youtube_url,
+      startedAt: s.started_at,
+      endedAt: s.ended_at,
+      status: s.status,
+      attendanceOpen: Boolean(s.attendance_open),
+      concurrentViewers: s.concurrent_viewers || 0,
+      attendanceCount: s.attendance_count || 0,
+    })),
+    recentAttendance: recentAttendanceRows.map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      videoId: r.video_id,
+      fullName: r.full_name,
+      email: r.email,
+      registerNumber: r.register_number,
+      rollNumber: r.roll_number,
+      youtubeChannelTitle: r.youtube_channel_title || null,
+      youtubeChannelHandle: r.youtube_channel_handle || null,
+      streamTitle: r.stream_title,
+      streamDate: r.stream_date,
+      pointsAwarded: r.points_awarded,
+      source: r.source,
+      markedAt: r.marked_at,
+    })),
     integrations: {
       youtubeConfigured: isYouTubeConfigured(),
       discordConfigured: isDiscordConfigured(),
@@ -1337,8 +2017,10 @@ app.get('/api/admin/users', requireAuth, requireAdmin, (req, res) => {
     return (
       u.full_name.toLowerCase().includes(search) ||
       u.email.toLowerCase().includes(search) ||
+      (u.roll_number || '').toLowerCase().includes(search) ||
       (u.register_number || '').toLowerCase().includes(search) ||
-      (u.roll_number || '').toLowerCase().includes(search)
+      (u.youtube_channel_title || '').toLowerCase().includes(search) ||
+      (u.youtube_channel_handle || '').toLowerCase().includes(search)
     );
   });
 
@@ -1354,29 +2036,33 @@ app.patch('/api/admin/users/:userId', requireAuth, requireAdmin, (req: AuthedReq
     return;
   }
 
-  const { fullName, registerNumber, rollNumber, status, role, autoGenerateIds } = req.body || {};
+  const { fullName, registerNumber, rollNumber, status, role } = req.body || {};
   const nextFullName = typeof fullName === 'string' && fullName.trim() ? fullName.trim().slice(0, 100) : target.full_name;
 
   let nextReg = target.register_number;
   let nextRoll = target.roll_number;
 
-  if (autoGenerateIds === true) {
-    const generated = generateNextCommunityIds();
-    nextReg = generated.registerNumber;
-    nextRoll = generated.rollNumber;
-  } else {
-    if (typeof registerNumber === 'string' && registerNumber.trim()) {
-      const cleaned = registerNumber.trim().toUpperCase();
-      if (!/^[A-Z0-9_-]{3,32}$/.test(cleaned)) {
-        res.status(400).json({ error: 'Register Number must be 3-32 characters (letters, numbers, hyphens, underscores).' });
+  if (registerNumber !== undefined) {
+    const trimmedReg = typeof registerNumber === 'string' ? registerNumber.trim() : '';
+    if (!trimmedReg) {
+      nextReg = null;
+    } else {
+      const cleaned = trimmedReg.toUpperCase();
+      if (!/^[A-Z0-9_.-]{1,32}$/.test(cleaned)) {
+        res.status(400).json({ error: 'Register Number must be 1-32 characters (letters, numbers, hyphens, underscores, dots).' });
         return;
       }
       nextReg = cleaned;
     }
-    if (typeof rollNumber === 'string' && rollNumber.trim()) {
-      const cleaned = rollNumber.trim().toUpperCase();
-      if (!/^[A-Z0-9_-]{2,32}$/.test(cleaned)) {
-        res.status(400).json({ error: 'Roll Number must be 2-32 characters (letters, numbers, hyphens, underscores).' });
+  }
+  if (rollNumber !== undefined) {
+    const trimmedRoll = typeof rollNumber === 'string' ? rollNumber.trim() : '';
+    if (!trimmedRoll) {
+      nextRoll = null;
+    } else {
+      const cleaned = trimmedRoll.toUpperCase();
+      if (!/^[A-Z0-9_.-]{1,32}$/.test(cleaned)) {
+        res.status(400).json({ error: 'Roll Number must be 1-32 characters (letters, numbers, hyphens, underscores, dots).' });
         return;
       }
       nextRoll = cleaned;
@@ -1388,6 +2074,14 @@ app.patch('/api/admin/users/:userId', requireAuth, requireAdmin, (req: AuthedReq
 
   const allowedRoles = new Set(['member', 'admin']);
   const nextRole = typeof role === 'string' && allowedRoles.has(role) ? role : target.role;
+
+  const dupFullName = db
+    .prepare('SELECT id FROM users WHERE LOWER(full_name) = LOWER(?) AND id != ?')
+    .get(nextFullName, targetId);
+  if (dupFullName) {
+    res.status(409).json({ error: 'Display Name already belongs to another member.' });
+    return;
+  }
 
   if (nextReg) {
     const dup = db
@@ -1459,132 +2153,6 @@ app.delete('/api/admin/users/:userId', requireAuth, requireAdmin, (req: AuthedRe
   res.json({ ok: true });
 });
 
-function extractYouTubeVideoId(input: string): string | null {
-  const trimmed = input.trim();
-  if (!trimmed) return null;
-  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
-  try {
-    const url = new URL(trimmed);
-    const vParam = url.searchParams.get('v');
-    if (vParam && /^[a-zA-Z0-9_-]{11}$/.test(vParam)) return vParam;
-    const segments = url.pathname.split('/').filter(Boolean);
-    const last = segments[segments.length - 1] || '';
-    if (/^[a-zA-Z0-9_-]{11}$/.test(last)) return last;
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-// Start Today's Livestream Session & optionally generate Today's Attendance Code
-app.post('/api/admin/livestreams/start', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
-  const now = new Date();
-  const nowIso = now.toISOString();
-  const dateLabel = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-  const rawTitle = typeof req.body?.title === 'string' && req.body.title.trim()
-    ? req.body.title.trim().slice(0, 140)
-    : `SodaCraftTamil Live — ${dateLabel}`;
-
-  const rawYoutubeInput = typeof req.body?.youtubeUrl === 'string' ? req.body.youtubeUrl.trim() : '';
-  const parsedVideoId = rawYoutubeInput ? extractYouTubeVideoId(rawYoutubeInput) : null;
-  if (rawYoutubeInput && !parsedVideoId) {
-    res.status(400).json({
-      error: 'Invalid YouTube stream link or video ID. Leave empty or paste a valid YouTube livestream URL.',
-    });
-    return;
-  }
-
-  const videoId =
-    parsedVideoId ||
-    `LOCAL-${now.toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
-
-  const channelId = getSetting('youtube_channel_id', '') || '@SodaCraftTamil';
-  const channelName = getSetting('youtube_channel_name', 'SodaCraftTamil');
-  const channelLogo = getSetting('youtube_channel_logo', '');
-  const youtubeUrl = parsedVideoId
-    ? `https://www.youtube.com/watch?v=${parsedVideoId}`
-    : 'https://www.youtube.com/@SodaCraftTamil/streams';
-  const thumbnailUrl = parsedVideoId
-    ? `https://i.ytimg.com/vi/${parsedVideoId}/hqdefault.jpg`
-    : '/assets/aistudio/image_59f0ecd8.png';
-
-  const generateCode = req.body?.generateCode !== false;
-  const customCode = typeof req.body?.customCode === 'string' ? req.body.customCode.trim().toUpperCase() : '';
-
-  let plaintextCode: string | null = null;
-
-  db.transaction(() => {
-    db.prepare("UPDATE livestreams SET status = 'ended', ended_at = ?, attendance_open = 0 WHERE status = 'live'").run(nowIso);
-    db.prepare('UPDATE attendance_codes SET is_active = 0 WHERE is_active = 1').run();
-
-    db.prepare(`
-      INSERT INTO livestreams (
-        video_id, title, thumbnail_url, channel_id, channel_name, channel_logo,
-        youtube_url, started_at, ended_at, status, attendance_open, concurrent_viewers,
-        discord_live_notified, discord_summary_sent, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'live', ?, 0, 0, 0, ?)
-      ON CONFLICT(video_id) DO UPDATE SET
-        title = excluded.title,
-        thumbnail_url = excluded.thumbnail_url,
-        youtube_url = excluded.youtube_url,
-        started_at = excluded.started_at,
-        ended_at = NULL,
-        status = 'live',
-        attendance_open = excluded.attendance_open
-    `).run(
-      videoId,
-      rawTitle,
-      thumbnailUrl,
-      channelId,
-      channelName,
-      channelLogo,
-      youtubeUrl,
-      nowIso,
-      generateCode ? 1 : 0,
-      nowIso
-    );
-  })();
-
-  if (generateCode) {
-    const issued = issueLiveAttendanceCode({
-      videoId,
-      createdBy: req.user!.email,
-      customCode,
-      openAttendance: true,
-    });
-    plaintextCode = issued.code;
-  }
-
-  clearYouTubeCache();
-  writeAuditLog({
-    actorId: req.user!.id,
-    actorEmail: req.user!.email,
-    action: 'START_LIVESTREAM_SESSION',
-    targetType: 'livestream',
-    targetId: videoId,
-    details: `Started "${rawTitle}"${plaintextCode ? ' with active code (valid until livestream ends)' : ''}`,
-  });
-
-  let discordResult: DiscordSendResult = { sent: false };
-  if (plaintextCode && getSetting('discord_dm_code_on_live', 'true') === 'true') {
-    discordResult = await sendLiveCodeDm(
-      { title: rawTitle, youtubeUrl },
-      plaintextCode,
-      process.env.APP_URL || ''
-    );
-    if (discordResult.sent) {
-      db.prepare('UPDATE livestreams SET discord_live_notified = 1 WHERE video_id = ?').run(videoId);
-    }
-  }
-
-  res.status(201).json({
-    liveStream: getActiveStreamFromDb(),
-    code: plaintextCode,
-    expiresAt: null,
-    discordResult,
-  });
-});
-
 // End an active livestream session
 app.post('/api/admin/livestreams/:videoId/end', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
   const { videoId } = req.params;
@@ -1614,6 +2182,101 @@ app.post('/api/admin/livestreams/:videoId/end', requireAuth, requireAdmin, (req:
   });
 
   res.json({ ok: true });
+});
+
+// Delete a single livestream session and recompute affected users' points
+app.delete('/api/admin/livestreams/:videoId', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  const { videoId } = req.params;
+  const stream = db.prepare('SELECT * FROM livestreams WHERE video_id = ?').get(videoId) as any;
+  if (!stream) {
+    res.status(404).json({ error: 'Livestream not found.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  let removedAttendance = 0;
+
+  db.transaction(() => {
+    const affectedUsers = db
+      .prepare('SELECT DISTINCT user_id FROM attendance_records WHERE video_id = ?')
+      .all(videoId) as { user_id: string }[];
+
+    const countRow = db
+      .prepare('SELECT COUNT(*) as c FROM attendance_records WHERE video_id = ?')
+      .get(videoId) as { c: number };
+    removedAttendance = countRow.c;
+
+    db.prepare('DELETE FROM attendance_records WHERE video_id = ?').run(videoId);
+    db.prepare('DELETE FROM attendance_codes WHERE video_id = ?').run(videoId);
+    db.prepare('DELETE FROM livestreams WHERE video_id = ?').run(videoId);
+
+    const recomputeStmt = db.prepare(`
+      UPDATE users
+      SET points = COALESCE((SELECT SUM(points_awarded) FROM attendance_records WHERE user_id = users.id), 0),
+          updated_at = ?
+      WHERE id = ?
+    `);
+    for (const u of affectedUsers) {
+      recomputeStmt.run(now, u.user_id);
+    }
+
+    writeAuditLog({
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      action: 'DELETE_LIVESTREAM_SESSION',
+      targetType: 'livestream',
+      targetId: videoId,
+      details: `Deleted livestream "${stream.title}" and ${removedAttendance} attendance record(s)`,
+    });
+  })();
+
+  clearYouTubeCache();
+  res.json({ ok: true, removedAttendance });
+});
+
+// Bulk delete ended (or all) livestream history
+app.delete('/api/admin/livestreams', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  const scope = String(req.query.scope || 'ended').toLowerCase() === 'all' ? 'all' : 'ended';
+  const now = new Date().toISOString();
+  let deletedCount = 0;
+
+  db.transaction(() => {
+    const whereClause = scope === 'all' ? '' : "WHERE status = 'ended'";
+    const targetStreams = db
+      .prepare(`SELECT video_id FROM livestreams ${whereClause}`)
+      .all() as { video_id: string }[];
+    deletedCount = targetStreams.length;
+
+    if (deletedCount > 0) {
+      if (scope === 'all') {
+        db.prepare('DELETE FROM attendance_records').run();
+        db.prepare('DELETE FROM attendance_codes').run();
+        db.prepare('DELETE FROM livestreams').run();
+      } else {
+        db.prepare("DELETE FROM attendance_records WHERE video_id IN (SELECT video_id FROM livestreams WHERE status = 'ended')").run();
+        db.prepare("DELETE FROM attendance_codes WHERE video_id IN (SELECT video_id FROM livestreams WHERE status = 'ended')").run();
+        db.prepare("DELETE FROM livestreams WHERE status = 'ended'").run();
+      }
+
+      db.prepare(`
+        UPDATE users
+        SET points = COALESCE((SELECT SUM(points_awarded) FROM attendance_records WHERE user_id = users.id), 0),
+            updated_at = ?
+      `).run(now);
+    }
+
+    writeAuditLog({
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      action: 'CLEAR_LIVESTREAM_HISTORY',
+      targetType: 'livestream',
+      targetId: scope,
+      details: `Cleared ${deletedCount} ${scope === 'all' ? '' : 'ended '}livestream session(s)`,
+    });
+  })();
+
+  clearYouTubeCache();
+  res.json({ ok: true, deletedCount });
 });
 
 // Force YouTube poll
@@ -1767,6 +2430,7 @@ app.get('/api/admin/attendance', requireAuth, requireAdmin, (req, res) => {
     .prepare(`
       SELECT a.id, a.user_id, a.video_id, a.points_awarded, a.source, a.marked_at,
              u.full_name, u.email, u.register_number, u.roll_number,
+             u.youtube_channel_title, u.youtube_channel_handle,
              l.title as stream_title, l.started_at as stream_date
       FROM attendance_records a
       INNER JOIN users u ON u.id = a.user_id
@@ -1781,8 +2445,10 @@ app.get('/api/admin/attendance', requireAuth, requireAdmin, (req, res) => {
     return (
       String(r.full_name).toLowerCase().includes(search) ||
       String(r.email).toLowerCase().includes(search) ||
-      String(r.register_number || '').toLowerCase().includes(search) ||
       String(r.roll_number || '').toLowerCase().includes(search) ||
+      String(r.register_number || '').toLowerCase().includes(search) ||
+      String(r.youtube_channel_title || '').toLowerCase().includes(search) ||
+      String(r.youtube_channel_handle || '').toLowerCase().includes(search) ||
       String(r.stream_title).toLowerCase().includes(search)
     );
   });
@@ -1791,9 +2457,11 @@ app.get('/api/admin/attendance', requireAuth, requireAdmin, (req, res) => {
     const header = [
       'Record ID',
       'Full Name',
-      'Gmail',
+      'Roll No',
       'Register Number',
-      'Roll Number',
+      'Gmail',
+      'YouTube Channel',
+      'YouTube Handle',
       'Livestream Title',
       'Livestream ID',
       'Points',
@@ -1806,9 +2474,11 @@ app.get('/api/admin/attendance', requireAuth, requireAdmin, (req, res) => {
         [
           r.id,
           r.full_name,
-          r.email,
-          r.register_number || '',
           r.roll_number || '',
+          r.register_number || '',
+          r.email,
+          r.youtube_channel_title || '',
+          r.youtube_channel_handle || '',
           r.stream_title,
           r.video_id,
           r.points_awarded,
@@ -1834,6 +2504,8 @@ app.get('/api/admin/attendance', requireAuth, requireAdmin, (req, res) => {
       email: r.email,
       registerNumber: r.register_number,
       rollNumber: r.roll_number,
+      youtubeChannelTitle: r.youtube_channel_title || null,
+      youtubeChannelHandle: r.youtube_channel_handle || null,
       streamTitle: r.stream_title,
       streamDate: r.stream_date,
       pointsAwarded: r.points_awarded,
@@ -1925,6 +2597,40 @@ app.delete('/api/admin/attendance/:recordId', requireAuth, requireAdmin, (req: A
   res.json({ ok: true });
 });
 
+// Bulk clear attendance history (all or filtered by videoId)
+app.delete('/api/admin/attendance', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  const videoId = String(req.query.videoId || 'all').trim();
+  const now = new Date().toISOString();
+  let deletedCount = 0;
+
+  db.transaction(() => {
+    if (videoId && videoId !== 'all') {
+      const info = db.prepare('DELETE FROM attendance_records WHERE video_id = ?').run(videoId);
+      deletedCount = info.changes;
+    } else {
+      const info = db.prepare('DELETE FROM attendance_records').run();
+      deletedCount = info.changes;
+    }
+
+    db.prepare(`
+      UPDATE users
+      SET points = COALESCE((SELECT SUM(points_awarded) FROM attendance_records WHERE user_id = users.id), 0),
+          updated_at = ?
+    `).run(now);
+
+    writeAuditLog({
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      action: 'CLEAR_ATTENDANCE_HISTORY',
+      targetType: 'attendance',
+      targetId: videoId || 'all',
+      details: `Cleared ${deletedCount} attendance record(s) (scope=${videoId || 'all'})`,
+    });
+  })();
+
+  res.json({ ok: true, deletedCount });
+});
+
 // Delete Attendance Code
 app.delete('/api/admin/attendance-codes/:codeId', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
   const codeId = Number(req.params.codeId);
@@ -1947,6 +2653,22 @@ app.delete('/api/admin/attendance-codes/:codeId', requireAuth, requireAdmin, (re
     targetId: String(codeId),
     details: `Deleted attendance code ID ${codeId} for video ${codeRow.video_id}`,
   });
+  res.json({ ok: true });
+});
+
+// Delete a single Audit Log entry
+app.delete('/api/admin/audit-logs/:logId', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  const logId = Number(req.params.logId);
+  if (!Number.isInteger(logId) || logId <= 0) {
+    res.status(400).json({ error: 'Invalid audit log ID.' });
+    return;
+  }
+  const existing = db.prepare('SELECT id FROM audit_logs WHERE id = ?').get(logId);
+  if (!existing) {
+    res.status(404).json({ error: 'Audit log entry not found.' });
+    return;
+  }
+  db.prepare('DELETE FROM audit_logs WHERE id = ?').run(logId);
   res.json({ ok: true });
 });
 
@@ -2078,37 +2800,41 @@ app.post('/api/admin/users/approve-all', requireAuth, requireAdmin, (req: Authed
   res.json({ approvedCount: info.changes });
 });
 
-// Admin: Export registered users as CSV
+// Admin: Export connected members as CSV
 app.get('/api/admin/users/export', requireAuth, requireAdmin, (_req, res) => {
   const rows = db.prepare('SELECT * FROM users ORDER BY created_at DESC').all() as DbUser[];
   const header = [
     'Full Name',
-    'Gmail',
+    'Roll No',
     'Register Number',
-    'Roll Number',
+    'Gmail',
+    'YouTube Channel',
+    'YouTube Handle',
     'Gaming Handle',
     'Favorite Game',
     'Squad Tag',
     'Status',
     'Role',
     'Points',
-    'Registered At',
+    'Connected At',
   ];
   const lines = [header.map(escapeCsvCell).join(',')];
   for (const u of rows) {
     lines.push(
       [
         u.full_name,
-        u.email,
-        u.register_number || '',
         u.roll_number || '',
+        u.register_number || '',
+        u.email,
+        u.youtube_channel_title || '',
+        u.youtube_channel_handle || '',
         u.gaming_handle || '',
         u.favorite_game || '',
         u.squad_tag || '',
         u.status,
         u.role,
         u.points,
-        u.registered_at || '',
+        u.registered_at || u.created_at,
       ]
         .map(escapeCsvCell)
         .join(',')
@@ -2165,6 +2891,14 @@ app.patch('/api/admin/community/polls/:pollId', requireAuth, requireAdmin, (req:
     return;
   }
   db.prepare('UPDATE community_polls SET is_open = ? WHERE id = ?').run(isOpen ? 1 : 0, pollId);
+  writeAuditLog({
+    actorId: req.user!.id,
+    actorEmail: req.user!.email,
+    action: isOpen ? 'REOPEN_COMMUNITY_POLL' : 'CLOSE_COMMUNITY_POLL',
+    targetType: 'poll',
+    targetId: String(pollId),
+    details: `Set poll #${pollId} isOpen=${isOpen}`,
+  });
   res.json({ ok: true, isOpen });
 });
 
@@ -2175,7 +2909,32 @@ app.delete('/api/admin/community/polls/:pollId', requireAuth, requireAdmin, (req
     return;
   }
   db.prepare('DELETE FROM community_polls WHERE id = ?').run(pollId);
+  writeAuditLog({
+    actorId: req.user!.id,
+    actorEmail: req.user!.email,
+    action: 'DELETE_COMMUNITY_POLL',
+    targetType: 'poll',
+    targetId: String(pollId),
+    details: `Deleted poll #${pollId}`,
+  });
   res.json({ ok: true });
+});
+
+app.delete('/api/admin/community/polls', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  const scope = String(req.query.scope || 'closed').toLowerCase() === 'all' ? 'all' : 'closed';
+  const info =
+    scope === 'all'
+      ? db.prepare('DELETE FROM community_polls').run()
+      : db.prepare('DELETE FROM community_polls WHERE is_open = 0').run();
+  writeAuditLog({
+    actorId: req.user!.id,
+    actorEmail: req.user!.email,
+    action: 'CLEAR_COMMUNITY_POLLS',
+    targetType: 'poll',
+    targetId: scope,
+    details: `Cleared ${info.changes} ${scope} poll(s)`,
+  });
+  res.json({ ok: true, deletedCount: info.changes });
 });
 
 // Admin: Community Notices & Schedule management
@@ -2219,6 +2978,30 @@ app.post('/api/admin/community/notices', requireAuth, requireAdmin, (req: Authed
   res.status(201).json({ id: Number(info.lastInsertRowid), ok: true });
 });
 
+app.patch('/api/admin/community/notices/:noticeId', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  const noticeId = Number(req.params.noticeId);
+  if (!Number.isInteger(noticeId) || noticeId <= 0) {
+    res.status(400).json({ error: 'Invalid notice ID.' });
+    return;
+  }
+  const existing = db.prepare('SELECT * FROM community_notices WHERE id = ?').get(noticeId) as any;
+  if (!existing) {
+    res.status(404).json({ error: 'Notice not found.' });
+    return;
+  }
+  const nextPinned = typeof req.body?.isPinned === 'boolean' ? (req.body.isPinned ? 1 : 0) : existing.is_pinned;
+  db.prepare('UPDATE community_notices SET is_pinned = ? WHERE id = ?').run(nextPinned, noticeId);
+  writeAuditLog({
+    actorId: req.user!.id,
+    actorEmail: req.user!.email,
+    action: 'UPDATE_COMMUNITY_NOTICE',
+    targetType: 'notice',
+    targetId: String(noticeId),
+    details: `Updated notice "${existing.title}" pinned=${Boolean(nextPinned)}`,
+  });
+  res.json({ ok: true, isPinned: Boolean(nextPinned) });
+});
+
 app.delete('/api/admin/community/notices/:noticeId', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
   const noticeId = Number(req.params.noticeId);
   if (!Number.isInteger(noticeId) || noticeId <= 0) {
@@ -2226,6 +3009,347 @@ app.delete('/api/admin/community/notices/:noticeId', requireAuth, requireAdmin, 
     return;
   }
   db.prepare('DELETE FROM community_notices WHERE id = ?').run(noticeId);
+  writeAuditLog({
+    actorId: req.user!.id,
+    actorEmail: req.user!.email,
+    action: 'DELETE_COMMUNITY_NOTICE',
+    targetType: 'notice',
+    targetId: String(noticeId),
+    details: `Deleted notice #${noticeId}`,
+  });
+  res.json({ ok: true });
+});
+
+app.delete('/api/admin/community/notices', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  const info = db.prepare('DELETE FROM community_notices').run();
+  writeAuditLog({
+    actorId: req.user!.id,
+    actorEmail: req.user!.email,
+    action: 'CLEAR_COMMUNITY_NOTICES',
+    targetType: 'notice',
+    targetId: 'all',
+    details: `Cleared ${info.changes} community notice(s)`,
+  });
+  res.json({ ok: true, deletedCount: info.changes });
+});
+
+// ========================
+// CUSTOM PAGES (ADMIN CREATED)
+// ========================
+
+app.get('/api/pages', (_req, res) => {
+  const rows = db
+    .prepare('SELECT * FROM custom_pages WHERE is_published = 1 ORDER BY sort_order ASC, id ASC')
+    .all() as any[];
+  res.json({ pages: rows.map(formatCustomPage) });
+});
+
+app.get('/api/pages/:slug', async (req, res) => {
+  const slug = slugifyCustomPage(String(req.params.slug || ''));
+  if (!slug) {
+    res.status(404).json({ error: 'Page not found.' });
+    return;
+  }
+  const row = db.prepare('SELECT * FROM custom_pages WHERE slug = ?').get(slug) as any;
+  if (!row) {
+    res.status(404).json({ error: 'Custom page not found.' });
+    return;
+  }
+  if (row.is_published === 0) {
+    const uid = await getOptionalAuthUserId(req);
+    const viewer = uid ? (db.prepare('SELECT role FROM users WHERE id = ?').get(uid) as { role: string } | undefined) : undefined;
+    if (!viewer || viewer.role !== 'admin') {
+      res.status(404).json({ error: 'Custom page not found.' });
+      return;
+    }
+  }
+  res.json({ page: formatCustomPage(row) });
+});
+
+app.get('/api/admin/pages', requireAuth, requireAdmin, (_req, res) => {
+  const rows = db
+    .prepare('SELECT * FROM custom_pages ORDER BY sort_order ASC, id DESC')
+    .all() as any[];
+  res.json({ pages: rows.map(formatCustomPage) });
+});
+
+app.post('/api/admin/pages', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  const body = req.body || {};
+  const title = typeof body.title === 'string' ? body.title.trim().slice(0, 120) : '';
+  const navLabel =
+    typeof body.navLabel === 'string' && body.navLabel.trim()
+      ? body.navLabel.trim().slice(0, 32)
+      : title.slice(0, 32);
+  const rawSlug = typeof body.slug === 'string' && body.slug.trim() ? body.slug : title;
+  const slug = slugifyCustomPage(rawSlug);
+  const subtitle = typeof body.subtitle === 'string' ? body.subtitle.trim().slice(0, 220) : '';
+  const category = typeof body.category === 'string' && body.category.trim() ? body.category.trim().slice(0, 32) : 'Custom';
+  const content = typeof body.content === 'string' ? body.content.trim().slice(0, 12000) : '';
+  const ctaLabel = typeof body.ctaLabel === 'string' ? body.ctaLabel.trim().slice(0, 48) : '';
+  const ctaUrlRaw = typeof body.ctaUrl === 'string' ? body.ctaUrl.trim().slice(0, 512) : '';
+
+  if (title.length < 2) {
+    res.status(400).json({ error: 'Page title must be at least 2 characters.' });
+    return;
+  }
+  if (!slug || slug.length < 2) {
+    res.status(400).json({ error: 'Page URL slug must contain at least 2 alphanumeric characters.' });
+    return;
+  }
+  if (content.length < 5) {
+    res.status(400).json({ error: 'Page content must be at least 5 characters.' });
+    return;
+  }
+
+  let coverImageUrl = '';
+  if (typeof body.coverImageUrl === 'string' && body.coverImageUrl.trim()) {
+    const safeCover = isAllowedImageUrl(body.coverImageUrl);
+    if (!safeCover) {
+      res.status(400).json({ error: 'Cover image must be a locally uploaded image or HTTPS URL.' });
+      return;
+    }
+    coverImageUrl = safeCover;
+  }
+
+  const galleryImages: string[] = [];
+  if (Array.isArray(body.galleryImages)) {
+    for (const rawImg of body.galleryImages.slice(0, 12)) {
+      if (typeof rawImg === 'string' && rawImg.trim()) {
+        const safeImg = isAllowedImageUrl(rawImg);
+        if (!safeImg) {
+          res.status(400).json({ error: 'All gallery images must be locally uploaded images or HTTPS URLs.' });
+          return;
+        }
+        galleryImages.push(safeImg);
+      }
+    }
+  }
+
+  let ctaUrl = '';
+  if (ctaUrlRaw) {
+    try {
+      const parsed = new URL(ctaUrlRaw);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        res.status(400).json({ error: 'Button URL must start with https:// or http://' });
+        return;
+      }
+      ctaUrl = parsed.toString();
+    } catch {
+      res.status(400).json({ error: 'Please enter a valid CTA button URL.' });
+      return;
+    }
+  }
+
+  const dupSlug = db.prepare('SELECT id FROM custom_pages WHERE slug = ?').get(slug);
+  if (dupSlug) {
+    res.status(409).json({ error: `A custom page with slug "/${slug}" already exists.` });
+    return;
+  }
+
+  const isPublished = body.isPublished !== false ? 1 : 0;
+  const showInNav = body.showInNav !== false ? 1 : 0;
+  const sortOrder = Number.isFinite(Number(body.sortOrder)) ? Math.trunc(Number(body.sortOrder)) : 0;
+  const now = new Date().toISOString();
+
+  const info = db
+    .prepare(`
+      INSERT INTO custom_pages (
+        slug, title, subtitle, nav_label, category, cover_image_url, content,
+        gallery_images_json, cta_label, cta_url, is_published, show_in_nav, sort_order,
+        created_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    .run(
+      slug,
+      title,
+      subtitle,
+      navLabel,
+      category,
+      coverImageUrl,
+      content,
+      JSON.stringify(galleryImages),
+      ctaLabel,
+      ctaUrl,
+      isPublished,
+      showInNav,
+      sortOrder,
+      req.user!.email,
+      now,
+      now
+    );
+
+  writeAuditLog({
+    actorId: req.user!.id,
+    actorEmail: req.user!.email,
+    action: 'CREATE_CUSTOM_PAGE',
+    targetType: 'custom_page',
+    targetId: String(info.lastInsertRowid),
+    details: `Created custom page "${title}" (/${slug})`,
+  });
+
+  const created = db.prepare('SELECT * FROM custom_pages WHERE id = ?').get(info.lastInsertRowid);
+  res.status(201).json({ page: formatCustomPage(created) });
+});
+
+app.patch('/api/admin/pages/:pageId', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  const pageId = Number(req.params.pageId);
+  if (!Number.isInteger(pageId) || pageId <= 0) {
+    res.status(400).json({ error: 'Invalid page ID.' });
+    return;
+  }
+  const existing = db.prepare('SELECT * FROM custom_pages WHERE id = ?').get(pageId) as any;
+  if (!existing) {
+    res.status(404).json({ error: 'Custom page not found.' });
+    return;
+  }
+
+  const body = req.body || {};
+  const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 120) : existing.title;
+  const navLabel =
+    typeof body.navLabel === 'string' && body.navLabel.trim()
+      ? body.navLabel.trim().slice(0, 32)
+      : existing.nav_label;
+  const slug =
+    typeof body.slug === 'string' && body.slug.trim() ? slugifyCustomPage(body.slug) : String(existing.slug);
+  const subtitle =
+    typeof body.subtitle === 'string' ? body.subtitle.trim().slice(0, 220) : String(existing.subtitle || '');
+  const category =
+    typeof body.category === 'string' && body.category.trim()
+      ? body.category.trim().slice(0, 32)
+      : String(existing.category || 'Custom');
+  const content =
+    typeof body.content === 'string' && body.content.trim()
+      ? body.content.trim().slice(0, 12000)
+      : String(existing.content);
+  const ctaLabel =
+    typeof body.ctaLabel === 'string' ? body.ctaLabel.trim().slice(0, 48) : String(existing.cta_label || '');
+
+  if (!slug || slug.length < 2) {
+    res.status(400).json({ error: 'Invalid page slug.' });
+    return;
+  }
+  const dupSlug = db.prepare('SELECT id FROM custom_pages WHERE slug = ? AND id != ?').get(slug, pageId);
+  if (dupSlug) {
+    res.status(409).json({ error: `Another page already uses slug "/${slug}".` });
+    return;
+  }
+
+  let coverImageUrl = String(existing.cover_image_url || '');
+  if (typeof body.coverImageUrl === 'string') {
+    if (!body.coverImageUrl.trim()) {
+      coverImageUrl = '';
+    } else {
+      const safeCover = isAllowedImageUrl(body.coverImageUrl);
+      if (!safeCover) {
+        res.status(400).json({ error: 'Cover image must be a locally uploaded image or HTTPS URL.' });
+        return;
+      }
+      coverImageUrl = safeCover;
+    }
+  }
+
+  let galleryJson = String(existing.gallery_images_json || '[]');
+  if (Array.isArray(body.galleryImages)) {
+    const cleanedGallery: string[] = [];
+    for (const rawImg of body.galleryImages.slice(0, 12)) {
+      if (typeof rawImg === 'string' && rawImg.trim()) {
+        const safeImg = isAllowedImageUrl(rawImg);
+        if (!safeImg) {
+          res.status(400).json({ error: 'All gallery images must be locally uploaded images or HTTPS URLs.' });
+          return;
+        }
+        cleanedGallery.push(safeImg);
+      }
+    }
+    galleryJson = JSON.stringify(cleanedGallery);
+  }
+
+  let ctaUrl = String(existing.cta_url || '');
+  if (typeof body.ctaUrl === 'string') {
+    const rawCtaUrl = body.ctaUrl.trim().slice(0, 512);
+    if (!rawCtaUrl) {
+      ctaUrl = '';
+    } else {
+      try {
+        const parsed = new URL(rawCtaUrl);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          res.status(400).json({ error: 'Button URL must start with https:// or http://' });
+          return;
+        }
+        ctaUrl = parsed.toString();
+      } catch {
+        res.status(400).json({ error: 'Please enter a valid CTA button URL.' });
+        return;
+      }
+    }
+  }
+
+  const isPublished =
+    typeof body.isPublished === 'boolean' ? (body.isPublished ? 1 : 0) : Number(existing.is_published);
+  const showInNav = typeof body.showInNav === 'boolean' ? (body.showInNav ? 1 : 0) : Number(existing.show_in_nav);
+  const sortOrder =
+    body.sortOrder !== undefined && Number.isFinite(Number(body.sortOrder))
+      ? Math.trunc(Number(body.sortOrder))
+      : Number(existing.sort_order || 0);
+  const now = new Date().toISOString();
+
+  db.prepare(`
+    UPDATE custom_pages
+    SET slug = ?, title = ?, subtitle = ?, nav_label = ?, category = ?, cover_image_url = ?,
+        content = ?, gallery_images_json = ?, cta_label = ?, cta_url = ?, is_published = ?,
+        show_in_nav = ?, sort_order = ?, updated_at = ?
+    WHERE id = ?
+  `).run(
+    slug,
+    title,
+    subtitle,
+    navLabel,
+    category,
+    coverImageUrl,
+    content,
+    galleryJson,
+    ctaLabel,
+    ctaUrl,
+    isPublished,
+    showInNav,
+    sortOrder,
+    now,
+    pageId
+  );
+
+  writeAuditLog({
+    actorId: req.user!.id,
+    actorEmail: req.user!.email,
+    action: 'UPDATE_CUSTOM_PAGE',
+    targetType: 'custom_page',
+    targetId: String(pageId),
+    details: `Updated custom page "${title}" (published=${Boolean(isPublished)})`,
+  });
+
+  const updated = db.prepare('SELECT * FROM custom_pages WHERE id = ?').get(pageId);
+  res.json({ page: formatCustomPage(updated) });
+});
+
+app.delete('/api/admin/pages/:pageId', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  const pageId = Number(req.params.pageId);
+  if (!Number.isInteger(pageId) || pageId <= 0) {
+    res.status(400).json({ error: 'Invalid page ID.' });
+    return;
+  }
+  const existing = db.prepare('SELECT title FROM custom_pages WHERE id = ?').get(pageId) as { title: string } | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Custom page not found.' });
+    return;
+  }
+  db.prepare('DELETE FROM custom_pages WHERE id = ?').run(pageId);
+  writeAuditLog({
+    actorId: req.user!.id,
+    actorEmail: req.user!.email,
+    action: 'DELETE_CUSTOM_PAGE',
+    targetType: 'custom_page',
+    targetId: String(pageId),
+    details: `Deleted custom page "${existing.title}"`,
+  });
   res.json({ ok: true });
 });
 

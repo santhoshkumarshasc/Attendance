@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ChevronDown, LogOut, Menu, ShieldCheck, SlidersHorizontal, User as UserIcon, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import type { AppPage, LiveStatusResponse } from '../types/app';
+import type { AppPage, CustomPage, LiveStatusResponse } from '../types/app';
 
 const LOGO_URL = '/assets/aistudio/image_59f0ecd8.png';
 
@@ -10,22 +10,43 @@ interface NavbarProps {
   onNavigate: (page: AppPage) => void;
   onOpenCustomizeProfile?: () => void;
   liveStatus: LiveStatusResponse | null;
+  customPages?: CustomPage[];
+  activeCustomPageSlug?: string | null;
+  onSelectCustomPage?: (slug: string) => void;
 }
 
-export function Navbar({ currentPage, onNavigate, onOpenCustomizeProfile, liveStatus }: NavbarProps) {
+export function Navbar({
+  currentPage,
+  onNavigate,
+  onOpenCustomizeProfile,
+  liveStatus,
+  customPages = [],
+  activeCustomPageSlug = null,
+  onSelectCustomPage,
+}: NavbarProps) {
   const { user, signInWithGoogle, logout, authBusy } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [pagesMenuOpen, setPagesMenuOpen] = useState(false);
 
   const isLive = Boolean(liveStatus?.liveStream && liveStatus.liveStream.status === 'live');
   const attendanceOpen = Boolean(liveStatus?.liveStream?.attendanceOpen);
   const channelLogo = liveStatus?.channelInfo.channelLogo || LOGO_URL;
   const channelName = liveStatus?.channelInfo.channelName || 'SodaCraftTamil';
+  const navCustomPages = customPages.filter((p) => p.isPublished && p.showInNav);
 
   const handleNav = (page: AppPage) => {
     onNavigate(page);
     setMobileMenuOpen(false);
     setProfileMenuOpen(false);
+    setPagesMenuOpen(false);
+  };
+
+  const handleCustomPageClick = (slug: string) => {
+    setMobileMenuOpen(false);
+    setProfileMenuOpen(false);
+    setPagesMenuOpen(false);
+    onSelectCustomPage?.(slug);
   };
 
   const handleCustomize = () => {
@@ -84,6 +105,52 @@ export function Navbar({ currentPage, onNavigate, onOpenCustomizeProfile, liveSt
               </button>
             );
           })}
+
+          {navCustomPages.length > 0 && (
+            <div className="relative">
+              <button
+                type="button"
+                data-active={currentPage === 'custom-page'}
+                onClick={() => {
+                  setPagesMenuOpen((v) => !v);
+                  setProfileMenuOpen(false);
+                }}
+                className={`nav-link-smooth inline-flex items-center gap-1 text-xs tracking-wide transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  currentPage === 'custom-page'
+                    ? 'font-bold text-white'
+                    : 'font-medium text-white/80 hover:text-white'
+                }`}
+              >
+                <span>Pages</span>
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+
+              {pagesMenuOpen && (
+                <div className="absolute left-0 top-9 w-56 bg-[#FFFDFD] text-[#2B0B10] border border-[#7C1826]/20 shadow-2xl py-2 z-50 rounded-2xl">
+                  {navCustomPages.map((pg) => {
+                    const isSelected = currentPage === 'custom-page' && activeCustomPageSlug === pg.slug;
+                    return (
+                      <button
+                        key={pg.id}
+                        type="button"
+                        onClick={() => handleCustomPageClick(pg.slug)}
+                        className={`w-full px-4 py-2 text-left text-xs flex flex-col gap-0.5 cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-[#FDF4F4] font-bold text-[#7C1826]'
+                            : 'font-semibold text-[#2B0B10] hover:bg-[#FDF4F4]'
+                        }`}
+                      >
+                        <span className="truncate">{pg.navLabel || pg.title}</span>
+                        <span className="text-[10px] font-medium uppercase tracking-wider text-[#6E1420]/65">
+                          {pg.category}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </nav>
 
         {/* Zone 3: Live Indicator & Primary Action / User Profile */}
@@ -113,14 +180,14 @@ export function Navbar({ currentPage, onNavigate, onOpenCustomizeProfile, liveSt
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => handleNav(user.status === 'unregistered' ? 'register' : 'dashboard')}
+                  onClick={() => handleNav('dashboard')}
                   className={`btn-smooth text-xs font-bold uppercase tracking-wide px-3.5 py-2 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     currentPage === 'dashboard' || currentPage === 'history'
                       ? 'bg-white text-[#6E1420]'
                       : 'bg-[#520F18]/80 text-white hover:bg-[#520F18] border border-white/25'
                   }`}
                 >
-                  {user.status === 'unregistered' ? 'Register' : 'Dashboard'}
+                  Dashboard
                 </button>
 
                 <button
@@ -164,11 +231,11 @@ export function Navbar({ currentPage, onNavigate, onOpenCustomizeProfile, liveSt
                   </div>
                   <button
                     type="button"
-                    onClick={() => handleNav(user.status === 'unregistered' ? 'register' : 'dashboard')}
+                    onClick={() => handleNav('dashboard')}
                     className="w-full px-4 py-2 text-left text-xs font-semibold text-[#2B0B10] hover:bg-[#FDF4F4] flex items-center gap-2 cursor-pointer"
                   >
                     <UserIcon className="w-3.5 h-3.5 text-[#7C1826]" />
-                    <span>{user.status === 'unregistered' ? 'Complete Registration' : 'My Dashboard'}</span>
+                    <span>My Dashboard</span>
                   </button>
                   <button
                     type="button"
@@ -178,16 +245,14 @@ export function Navbar({ currentPage, onNavigate, onOpenCustomizeProfile, liveSt
                     <SlidersHorizontal className="w-3.5 h-3.5 text-[#7C1826]" />
                     <span>Customize Profile</span>
                   </button>
-                  {user.status !== 'unregistered' && (
-                    <button
-                      type="button"
-                      onClick={() => handleNav('history')}
-                      className="w-full px-4 py-2 text-left text-xs font-semibold text-[#2B0B10] hover:bg-[#FDF4F4] flex items-center gap-2 cursor-pointer"
-                    >
-                      <UserIcon className="w-3.5 h-3.5 text-[#7C1826]" />
-                      <span>Attendance History</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleNav('history')}
+                    className="w-full px-4 py-2 text-left text-xs font-semibold text-[#2B0B10] hover:bg-[#FDF4F4] flex items-center gap-2 cursor-pointer"
+                  >
+                    <UserIcon className="w-3.5 h-3.5 text-[#7C1826]" />
+                    <span>Attendance History</span>
+                  </button>
                   {user.role === 'admin' && (
                     <button
                       type="button"
@@ -245,14 +310,36 @@ export function Navbar({ currentPage, onNavigate, onOpenCustomizeProfile, liveSt
             </button>
           ))}
 
+          {navCustomPages.length > 0 && (
+            <div className="pt-2 border-t border-white/15 space-y-1.5">
+              <p className="px-3 text-[10px] font-bold uppercase tracking-widest text-[#FFB3BD]">
+                Custom Pages
+              </p>
+              {navCustomPages.map((pg) => (
+                <button
+                  key={pg.id}
+                  type="button"
+                  onClick={() => handleCustomPageClick(pg.slug)}
+                  className={`w-full text-left px-3 py-2 rounded-xl text-sm font-semibold cursor-pointer ${
+                    currentPage === 'custom-page' && activeCustomPageSlug === pg.slug
+                      ? 'bg-white text-[#6E1420]'
+                      : 'text-white/90 hover:bg-white/10'
+                  }`}
+                >
+                  {pg.navLabel || pg.title}
+                </button>
+              ))}
+            </div>
+          )}
+
           {user ? (
             <>
               <button
                 type="button"
-                onClick={() => handleNav(user.status === 'unregistered' ? 'register' : 'dashboard')}
+                onClick={() => handleNav('dashboard')}
                 className="w-full text-left px-3 py-2.5 rounded-xl text-sm font-bold text-[#6E1420] bg-white cursor-pointer"
               >
-                {user.status === 'unregistered' ? 'Complete Registration' : 'My Dashboard'}
+                My Dashboard
               </button>
               <button
                 type="button"
@@ -261,15 +348,13 @@ export function Navbar({ currentPage, onNavigate, onOpenCustomizeProfile, liveSt
               >
                 Customize Profile
               </button>
-              {user.status !== 'unregistered' && (
-                <button
-                  type="button"
-                  onClick={() => handleNav('history')}
-                  className="w-full text-left px-3 py-2.5 rounded-xl text-sm font-medium text-white hover:bg-white/10 cursor-pointer"
-                >
-                  Attendance History
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => handleNav('history')}
+                className="w-full text-left px-3 py-2.5 rounded-xl text-sm font-medium text-white hover:bg-white/10 cursor-pointer"
+              >
+                Attendance History
+              </button>
               {user.role === 'admin' && (
                 <button
                   type="button"

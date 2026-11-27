@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   CheckCircle2,
+  ExternalLink,
   Gamepad2,
   Megaphone,
   Search,
@@ -9,6 +10,7 @@ import {
   Tag,
   Users,
   X,
+  Youtube,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
@@ -77,7 +79,7 @@ export function CommunityView({ onNavigate }: CommunityViewProps) {
       return;
     }
     if (user.status !== 'approved') {
-      setVoteError('Complete registration and approval to vote in community polls.');
+      setVoteError('Only active accounts can vote in community polls.');
       return;
     }
     setVotingPollId(pollId);
@@ -111,6 +113,8 @@ export function CommunityView({ onNavigate }: CommunityViewProps) {
       if (!q) return true;
       return (
         m.fullName.toLowerCase().includes(q) ||
+        (m.youtubeChannelTitle || '').toLowerCase().includes(q) ||
+        (m.youtubeChannelHandle || '').toLowerCase().includes(q) ||
         m.gamingHandle.toLowerCase().includes(q) ||
         m.favoriteGame.toLowerCase().includes(q) ||
         m.squadTag.toLowerCase().includes(q)
@@ -166,7 +170,7 @@ export function CommunityView({ onNavigate }: CommunityViewProps) {
               </h2>
             </div>
             <span className="text-xs font-mono text-[#6E1420]/70 tabular-nums">
-              {hub?.notices.length ?? 0} posted
+              Admin Posts · {hub?.notices.length ?? 0}
             </span>
           </div>
 
@@ -225,7 +229,7 @@ export function CommunityView({ onNavigate }: CommunityViewProps) {
               </h2>
             </div>
             <span className="text-xs font-mono text-[#6E1420]/70 tabular-nums">
-              {hub?.polls.length ?? 0} polls
+              Admin Polls · {hub?.polls.length ?? 0}
             </span>
           </div>
 
@@ -414,10 +418,13 @@ export function CommunityView({ onNavigate }: CommunityViewProps) {
 
                   <div className="min-w-0 flex-1">
                     <p className="font-display text-lg font-bold uppercase text-[#2B0B10] truncate">
-                      {member.fullName}
+                      {member.youtubeChannelTitle || member.fullName}
                     </p>
-                    <p className={`text-xs font-mono truncate ${ACCENT_TEXT[member.accentColor]}`}>
-                      {member.gamingHandle || member.rankTier}
+                    <p className={`text-xs font-mono truncate flex items-center gap-1.5 ${ACCENT_TEXT[member.accentColor]}`}>
+                      {member.youtubeChannelHandle && <Youtube className="w-3.5 h-3.5 text-red-600 shrink-0" />}
+                      <span className="truncate">
+                        {member.youtubeChannelHandle || member.gamingHandle || member.rankTier}
+                      </span>
                     </p>
                   </div>
                 </div>
@@ -440,7 +447,7 @@ export function CommunityView({ onNavigate }: CommunityViewProps) {
         )}
 
         <p className="text-xs text-[#6E1420]/70 text-center pt-2">
-          Personal Gmail, Register Numbers, Roll Numbers, and Discord usernames are kept strictly private.
+          Personal Gmail addresses and private Discord usernames are never displayed publicly.
         </p>
       </div>
 
@@ -480,14 +487,19 @@ export function CommunityView({ onNavigate }: CommunityViewProps) {
                 )}
                 <div className="min-w-0">
                   <h3 className="font-display text-2xl font-bold uppercase truncate">
-                    {selectedMember.fullName}
+                    {selectedMember.youtubeChannelTitle || selectedMember.fullName}
                   </h3>
-                  {selectedMember.gamingHandle && (
+                  {selectedMember.youtubeChannelHandle ? (
+                    <p className="text-xs font-mono opacity-90 flex items-center gap-1.5">
+                      <Youtube className="w-3.5 h-3.5 text-red-500" />
+                      <span>{selectedMember.youtubeChannelHandle}</span>
+                    </p>
+                  ) : selectedMember.gamingHandle ? (
                     <p className="text-xs font-mono opacity-90 flex items-center gap-1.5">
                       <Gamepad2 className="w-3.5 h-3.5" />
                       <span>{selectedMember.gamingHandle}</span>
                     </p>
-                  )}
+                  ) : null}
                 </div>
               </div>
               <button
@@ -521,19 +533,32 @@ export function CommunityView({ onNavigate }: CommunityViewProps) {
               </div>
             </div>
 
-            {(selectedMember.squadTag || selectedMember.favoriteGame) && (
-              <div className="flex flex-wrap items-center gap-3 text-xs pt-2 border-t border-current/15 opacity-90">
-                {selectedMember.squadTag && (
-                  <span className="inline-flex items-center gap-1 font-semibold">
-                    <Tag className="w-3.5 h-3.5" />
-                    <span>{selectedMember.squadTag}</span>
-                  </span>
-                )}
-                {selectedMember.favoriteGame && (
-                  <span className="inline-flex items-center gap-1 font-semibold">
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>Main: {selectedMember.favoriteGame}</span>
-                  </span>
+            {(selectedMember.squadTag || selectedMember.favoriteGame || selectedMember.youtubeChannelUrl) && (
+              <div className="flex flex-wrap items-center justify-between gap-3 text-xs pt-2 border-t border-current/15 opacity-90">
+                <div className="flex flex-wrap items-center gap-3">
+                  {selectedMember.squadTag && (
+                    <span className="inline-flex items-center gap-1 font-semibold">
+                      <Tag className="w-3.5 h-3.5" />
+                      <span>{selectedMember.squadTag}</span>
+                    </span>
+                  )}
+                  {selectedMember.favoriteGame && (
+                    <span className="inline-flex items-center gap-1 font-semibold">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Main: {selectedMember.favoriteGame}</span>
+                    </span>
+                  )}
+                </div>
+                {selectedMember.youtubeChannelUrl && (
+                  <a
+                    href={selectedMember.youtubeChannelUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-bold hover:underline"
+                  >
+                    <span>YouTube Channel</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
                 )}
               </div>
             )}

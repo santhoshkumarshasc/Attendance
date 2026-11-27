@@ -16,6 +16,16 @@ import { useAuth } from '../context/AuthContext';
 import type { AppPage, LiveStatusResponse } from '../types/app';
 
 const BRAND_IMAGE_URL = '/assets/aistudio/image_59f0ecd8.png';
+const HERO_ARTWORK_URL = '/assets/aistudio/1000067237-removebg-preview_932a6211.png';
+
+const HERO_BADGES = [
+  { icon: Radio, label: 'Live Sync' },
+  { icon: KeyRound, label: 'Auto Codes' },
+  { icon: Flame, label: 'Streaks' },
+  { icon: Trophy, label: 'Rankings' },
+  { icon: Award, label: 'Badges' },
+  { icon: ShieldCheck, label: 'Auto Roll ID' },
+];
 
 interface HomeViewProps {
   liveStatus: LiveStatusResponse | null;
@@ -81,23 +91,11 @@ export function HomeView({ liveStatus, onNavigate }: HomeViewProps) {
                 ) : (
                   <button
                     type="button"
-                    onClick={() =>
-                      onNavigate(
-                        user.status === 'unregistered'
-                          ? 'register'
-                          : isLive
-                          ? 'live'
-                          : 'dashboard'
-                      )
-                    }
+                    onClick={() => onNavigate(isLive ? 'live' : 'dashboard')}
                     className="btn-smooth inline-flex items-center gap-3 pl-6 pr-2.5 py-2.5 rounded-full bg-white text-[#6E1420] text-xs font-bold uppercase tracking-wider hover:bg-[#FFF5F5] cursor-pointer shadow-md"
                   >
                     <span>
-                      {user.status === 'unregistered'
-                        ? 'Complete Registration'
-                        : isLive
-                        ? 'Enter Stream Code'
-                        : 'Open Dashboard'}
+                      {isLive ? 'Enter Stream Code' : 'Open Dashboard'}
                     </span>
                     <span className="w-7 h-7 rounded-full bg-[#7C1826] text-white flex items-center justify-center">
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -116,22 +114,18 @@ export function HomeView({ liveStatus, onNavigate }: HomeViewProps) {
               </div>
             </div>
 
-            {/* Right Column: Centerpiece Stream Showcase + Quick Feature Badges */}
+            {/* Right Column: Centerpiece Hero Artwork + Auto-Scrolling Feature Badges */}
             <div className="lg:col-span-6">
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
                 <div className="sm:col-span-8 rounded-3xl bg-[#520F18]/85 border border-white/20 p-4 shadow-xl space-y-4 text-white">
-                  <div className="relative aspect-[4/3] rounded-2xl overflow-hidden bg-[#2B080D] border border-white/15">
+                  <div className="relative aspect-[4/3] rounded-2xl overflow-hidden bg-[radial-gradient(circle_at_50%_42%,rgba(168,32,49,0.55)_0%,rgba(68,12,20,0.92)_62%,rgba(34,7,11,1)_100%)] border border-white/15">
                     <img
-                      src={
-                        isLive && liveStream?.thumbnailUrl
-                          ? liveStream.thumbnailUrl
-                          : nextUpcoming?.thumbnailUrl || channelLogo
-                      }
-                      alt={`${channelName} stream preview`}
+                      src={HERO_ARTWORK_URL}
+                      alt={`${channelName} 100K YouTube Play Button showcase`}
                       referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-contain object-bottom pt-6 px-2 drop-shadow-[0_14px_24px_rgba(0,0,0,0.55)]"
                     />
-                    <div className="absolute inset-0 bg-gradient-to-t from-[#2B080D]/90 via-transparent to-black/20" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#2B080D]/90 via-transparent to-black/15 pointer-events-none" />
                     <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#520F18]/90 border border-white/20 text-[11px] font-bold uppercase">
                         <img
@@ -181,29 +175,51 @@ export function HomeView({ liveStatus, onNavigate }: HomeViewProps) {
                   </button>
                 </div>
 
-                {/* Right Vertical Feature Badges */}
-                <div className="sm:col-span-4 flex sm:flex-col justify-between gap-3">
-                  {[
-                    { icon: Radio, label: 'Live Sync' },
-                    { icon: KeyRound, label: 'Auto Codes' },
-                    { icon: Flame, label: 'Streaks' },
-                    { icon: Trophy, label: 'Rankings' },
-                  ].map((badge) => {
-                    const Icon = badge.icon;
-                    return (
-                      <div
-                        key={badge.label}
-                        className="flex items-center gap-3 bg-[#FFFDFD]/95 border border-white/40 rounded-2xl px-3.5 py-2.5 flex-1 sm:flex-initial text-[#2B0B10] shadow-md"
-                      >
-                        <span className="w-9 h-9 rounded-full bg-[#7C1826] text-white flex items-center justify-center shrink-0">
-                          <Icon className="w-4 h-4 text-white" />
-                        </span>
-                        <span className="text-xs font-bold uppercase tracking-wide text-[#6E1420] whitespace-nowrap">
-                          {badge.label}
-                        </span>
-                      </div>
-                    );
-                  })}
+                {/* Right Auto-Scrolling Feature Badges (Vertical on sm+, Horizontal on mobile) */}
+                <div className="sm:col-span-4">
+                  {/* Mobile Horizontal Auto-Scroll */}
+                  <div className="sm:hidden overflow-hidden hero-mask-x py-1">
+                    <div className="flex w-max gap-3 hero-marquee-x">
+                      {[...HERO_BADGES, ...HERO_BADGES].map((badge, idx) => {
+                        const Icon = badge.icon;
+                        return (
+                          <div
+                            key={`mob-${badge.label}-${idx}`}
+                            className="flex items-center gap-2.5 bg-[#FFFDFD]/95 border border-white/40 rounded-2xl px-3.5 py-2.5 text-[#2B0B10] shadow-md shrink-0"
+                          >
+                            <span className="w-8 h-8 rounded-full bg-[#7C1826] text-white flex items-center justify-center shrink-0">
+                              <Icon className="w-4 h-4 text-white" />
+                            </span>
+                            <span className="text-xs font-bold uppercase tracking-wide text-[#6E1420] whitespace-nowrap">
+                              {badge.label}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Desktop Vertical Auto-Scroll */}
+                  <div className="hidden sm:block h-[292px] overflow-hidden hero-mask-y">
+                    <div className="flex flex-col gap-3 hero-marquee-y">
+                      {[...HERO_BADGES, ...HERO_BADGES].map((badge, idx) => {
+                        const Icon = badge.icon;
+                        return (
+                          <div
+                            key={`desk-${badge.label}-${idx}`}
+                            className="flex items-center gap-3 bg-[#FFFDFD]/95 border border-white/40 rounded-2xl px-3.5 py-2.5 text-[#2B0B10] shadow-md shrink-0"
+                          >
+                            <span className="w-9 h-9 rounded-full bg-[#7C1826] text-white flex items-center justify-center shrink-0">
+                              <Icon className="w-4 h-4 text-white" />
+                            </span>
+                            <span className="text-xs font-bold uppercase tracking-wide text-[#6E1420] whitespace-nowrap">
+                              {badge.label}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -220,7 +236,7 @@ export function HomeView({ liveStatus, onNavigate }: HomeViewProps) {
           <span className="text-white/35 hidden sm:inline">·</span>
           <span>Non-Expiring Stream Codes</span>
           <span className="text-white/35 hidden sm:inline">·</span>
-          <span>Admin-Locked Member IDs</span>
+          <span>YouTube Channel Sign-In</span>
           <span className="text-white/35 hidden sm:inline">·</span>
           <span>Profile Customization</span>
         </div>
@@ -245,13 +261,10 @@ export function HomeView({ liveStatus, onNavigate }: HomeViewProps) {
             {[
               {
                 icon: ShieldCheck,
-                title: 'Google & Member IDs',
-                desc: 'Verify your Gmail once and receive auto-generated Register and Roll Numbers.',
-                actionLabel: user ? 'Open Dashboard' : 'Sign In',
-                onClick: () =>
-                  user
-                    ? onNavigate(user.status === 'unregistered' ? 'register' : 'dashboard')
-                    : void signInWithGoogle(),
+                title: 'YouTube Channel Sync',
+                desc: 'Sign in with your Google account to automatically show and connect your YouTube channel.',
+                actionLabel: user ? 'Open Dashboard' : 'Connect YouTube',
+                onClick: () => (user ? onNavigate('dashboard') : void signInWithGoogle()),
               },
               {
                 icon: KeyRound,
@@ -265,10 +278,7 @@ export function HomeView({ liveStatus, onNavigate }: HomeViewProps) {
                 title: 'Profile Customization',
                 desc: 'Customize your display name, gaming handle, avatar, bio, and card theme.',
                 actionLabel: 'Customize',
-                onClick: () =>
-                  user
-                    ? onNavigate(user.status === 'unregistered' ? 'register' : 'dashboard')
-                    : void signInWithGoogle(),
+                onClick: () => (user ? onNavigate('dashboard') : void signInWithGoogle()),
               },
               {
                 icon: Trophy,
@@ -385,9 +395,9 @@ export function HomeView({ liveStatus, onNavigate }: HomeViewProps) {
             {[
               {
                 icon: Users,
-                label: 'Registered Members',
+                label: 'Connected Channels',
                 value: `${stats.registeredMembers}+`,
-                note: 'Active community accounts with unique Register & Roll IDs.',
+                note: 'YouTube channel accounts connected via Google login.',
               },
               {
                 icon: Radio,

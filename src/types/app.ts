@@ -25,6 +25,12 @@ export interface AppUser {
   avatarFrame: ProfileAvatarFrame;
   showHandlePublic: boolean;
   showGamePublic: boolean;
+  youtubeChannelId?: string;
+  youtubeChannelTitle?: string;
+  youtubeChannelHandle?: string;
+  youtubeChannelAvatar?: string;
+  youtubeChannelUrl?: string;
+  youtubeSubscriberCount?: number;
   registeredAt: string | null;
   createdAt: string;
 }
@@ -85,9 +91,14 @@ export interface RankTierInfo {
   progressPercent: number;
 }
 
+export type BadgeTier = 'bronze' | 'silver' | 'gold' | 'crimson' | 'emerald';
+
 export interface AchievementBadge {
   id: string;
   label: string;
+  badgeTitle: string;
+  tier: BadgeTier;
+  icon: string;
   description: string;
   unlocked: boolean;
 }
@@ -105,6 +116,12 @@ export interface LeaderboardEntry {
   avatarFrame?: ProfileAvatarFrame;
   rankTier?: string;
   photoUrl: string;
+  youtubeChannelId?: string;
+  youtubeChannelTitle?: string;
+  youtubeChannelHandle?: string;
+  youtubeChannelAvatar?: string;
+  youtubeChannelUrl?: string;
+  youtubeSubscriberCount?: number;
   streamsAttended: number;
   points: number;
 }
@@ -174,6 +191,12 @@ export interface PublicRosterMember {
   cardTheme: ProfileCardTheme;
   accentColor: ProfileAccentColor;
   avatarFrame: ProfileAvatarFrame;
+  youtubeChannelId?: string;
+  youtubeChannelTitle?: string;
+  youtubeChannelHandle?: string;
+  youtubeChannelAvatar?: string;
+  youtubeChannelUrl?: string;
+  youtubeSubscriberCount?: number;
   points: number;
   streamsAttended: number;
   rankTier: string;
@@ -200,6 +223,8 @@ export interface AdminOverviewResponse {
     isActive: boolean;
   } | null;
   recentRegistrations: AppUser[];
+  recentLivestreams: LiveStream[];
+  recentAttendance: AdminAttendanceRow[];
   integrations: {
     youtubeConfigured: boolean;
     discordConfigured: boolean;
@@ -214,6 +239,8 @@ export interface AdminAttendanceRow {
   email: string;
   registerNumber: string | null;
   rollNumber: string | null;
+  youtubeChannelTitle?: string | null;
+  youtubeChannelHandle?: string | null;
   streamTitle: string;
   streamDate: string;
   pointsAwarded: number;
@@ -231,13 +258,33 @@ export interface AuditLogEntry {
   createdAt: string;
 }
 
+export interface CustomPage {
+  id: number;
+  slug: string;
+  title: string;
+  subtitle: string;
+  navLabel: string;
+  category: string;
+  coverImageUrl: string;
+  content: string;
+  galleryImages: string[];
+  ctaLabel: string;
+  ctaUrl: string;
+  isPublished: boolean;
+  showInNav: boolean;
+  sortOrder: number;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type AppPage =
   | 'home'
   | 'live'
   | 'leaderboard'
   | 'community'
   | 'about'
-  | 'register'
   | 'dashboard'
   | 'history'
-  | 'admin';
+  | 'admin'
+  | 'custom-page';

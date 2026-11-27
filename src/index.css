@@ -138,6 +138,52 @@
   transform: scaleX(1);
 }
 
+@keyframes heroMarqueeY {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, -50%, 0);
+  }
+}
+
+@keyframes heroMarqueeX {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.hero-marquee-y {
+  animation: heroMarqueeY 14s linear infinite;
+  will-change: transform;
+}
+
+.hero-marquee-y:hover {
+  animation-play-state: paused;
+}
+
+.hero-marquee-x {
+  animation: heroMarqueeX 16s linear infinite;
+  will-change: transform;
+}
+
+.hero-marquee-x:hover {
+  animation-play-state: paused;
+}
+
+.hero-mask-y {
+  mask-image: linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%);
+}
+
+.hero-mask-x {
+  mask-image: linear-gradient(to right, transparent 0%, black 8%, black 92%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, black 8%, black 92%, transparent 100%);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

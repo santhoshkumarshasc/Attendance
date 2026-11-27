@@ -4,7 +4,6 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Navbar } from './components/Navbar';
 import { HomeView } from './components/HomeView';
-import { RegistrationView } from './components/RegistrationView';
 import { LiveAttendanceView } from './components/LiveAttendanceView';
 import { DashboardView } from './components/DashboardView';
 import { HistoryView } from './components/HistoryView';
@@ -12,8 +11,9 @@ import { LeaderboardView } from './components/LeaderboardView';
 import { CommunityView } from './components/CommunityView';
 import { AboutView } from './components/AboutView';
 import { AdminDashboardView } from './components/AdminDashboardView';
+import { CustomPageView } from './components/CustomPageView';
 import { apiRequest } from './lib/api';
-import type { AppPage, AppUser, LiveStatusResponse } from './types/app';
+import type { AppPage, AppUser, CustomPage, LiveStatusResponse } from './types/app';
 
 function AppShell({
   currentPage,
@@ -22,6 +22,10 @@ function AppShell({
   customizeSignal,
   liveStatus,
   onRefreshLive,
+  customPages,
+  activeCustomPageSlug,
+  onSelectCustomPage,
+  onRefreshCustomPages,
 }: {
   currentPage: AppPage;
   onNavigate: (page: AppPage) => void;
@@ -29,32 +33,37 @@ function AppShell({
   customizeSignal: number;
   liveStatus: LiveStatusResponse | null;
   onRefreshLive: () => Promise<void>;
+  customPages: CustomPage[];
+  activeCustomPageSlug: string | null;
+  onSelectCustomPage: (slug: string) => void;
+  onRefreshCustomPages: () => Promise<void>;
 }) {
   const { authError, clearAuthError, user, signInWithGoogle } = useAuth();
+  const activeCustomPage =
+    customPages.find((p) => p.slug === activeCustomPageSlug) || customPages[0] || null;
 
   useEffect(() => {
-    if (user && user.status === 'unregistered' && (currentPage === 'dashboard' || currentPage === 'history')) {
-      onNavigate('register');
-    }
-  }, [user, currentPage, onNavigate]);
+    // Keep route valid
+  }, [currentPage, onNavigate]);
 
   const handleProfileNav = () => {
     if (!user) {
       void signInWithGoogle(onNavigate);
-    } else if (user.status === 'unregistered') {
-      onNavigate('register');
     } else {
       onNavigate('dashboard');
     }
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-crimson-grid text-[#2B0B10] pb-20 md:pb-0">
+    <div className="min-h-screen flex flex-col bg-crimson-grid text-[#2B0B10]">
       <Navbar
         currentPage={currentPage}
         onNavigate={onNavigate}
         onOpenCustomizeProfile={onOpenCustomizeProfile}
         liveStatus={liveStatus}
+        customPages={customPages}
+        activeCustomPageSlug={activeCustomPageSlug}
+        onSelectCustomPage={onSelectCustomPage}
       />
 
       {authError && (
@@ -74,7 +83,6 @@ function AppShell({
 
       <main className="flex-1">
         {currentPage === 'home' && <HomeView liveStatus={liveStatus} onNavigate={onNavigate} />}
-        {currentPage === 'register' && <RegistrationView onNavigate={onNavigate} />}
         {currentPage === 'live' && (
           <LiveAttendanceView
             liveStatus={liveStatus}
@@ -94,9 +102,21 @@ function AppShell({
         {currentPage === 'leaderboard' && <LeaderboardView />}
         {currentPage === 'community' && <CommunityView onNavigate={onNavigate} />}
         {currentPage === 'about' && <AboutView liveStatus={liveStatus} onNavigate={onNavigate} />}
+        {currentPage === 'custom-page' && (
+          <CustomPageView
+            page={activeCustomPage}
+            allPages={customPages}
+            onNavigate={onNavigate}
+            onSelectCustomPage={onSelectCustomPage}
+          />
+        )}
         {currentPage === 'admin' &&
           (user?.role === 'admin' ? (
-            <AdminDashboardView onRefreshGlobalLive={onRefreshLive} />
+            <AdminDashboardView
+              onRefreshGlobalLive={onRefreshLive}
+              onRefreshCustomPages={onRefreshCustomPages}
+              onOpenCustomPage={onSelectCustomPage}
+            />
           ) : (
             <DashboardView
               liveStatus={liveStatus}
@@ -107,7 +127,7 @@ function AppShell({
           ))}
       </main>
 
-      <footer className="crimson-bar text-white py-10 px-4 sm:px-6 mt-12 border-t border-white/15">
+      <footer className="crimson-bar text-white pt-10 pb-24 md:py-10 px-4 sm:px-6 mt-12 border-t border-white/15">
         <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-12 gap-8 text-xs text-white/80">
           <div className="md:col-span-5 space-y-3">
             <div className="flex items-center gap-3">
@@ -144,6 +164,16 @@ function AppShell({
               <button type="button" onClick={() => onNavigate('about')} className="hover:text-white cursor-pointer">
                 About
               </button>
+              {customPages.map((pg) => (
+                <button
+                  key={pg.id}
+                  type="button"
+                  onClick={() => onSelectCustomPage(pg.slug)}
+                  className="hover:text-white cursor-pointer text-left"
+                >
+                  {pg.navLabel || pg.title}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -172,7 +202,7 @@ function AppShell({
         <button
           type="button"
           onClick={() => onNavigate('home')}
-          className={`flex flex-col items-center gap-0.5 text-[11px] font-semibold cursor-pointer ${
+          className={`min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer ${
             currentPage === 'home' ? 'text-[#FFB3BD]' : 'text-white/75'
           }`}
         >
@@ -183,7 +213,7 @@ function AppShell({
         <button
           type="button"
           onClick={() => onNavigate('leaderboard')}
-          className={`flex flex-col items-center gap-0.5 text-[11px] font-semibold cursor-pointer ${
+          className={`min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer ${
             currentPage === 'leaderboard' ? 'text-[#FFB3BD]' : 'text-white/75'
           }`}
         >
@@ -195,7 +225,11 @@ function AppShell({
           type="button"
           onClick={() => onNavigate('live')}
           aria-label="Live Attendance"
-          className="relative -top-2.5 w-14 h-12 rounded-2xl bg-white text-[#7C1826] shadow-lg border-2 border-[#7C1826] flex flex-col items-center justify-center cursor-pointer"
+          className={`min-h-[44px] w-14 h-11 rounded-xl shadow-md flex flex-col items-center justify-center cursor-pointer transition-colors ${
+            currentPage === 'live'
+              ? 'bg-[#FFB3BD] text-[#520F18]'
+              : 'bg-white text-[#7C1826]'
+          }`}
         >
           <Radio className="w-4 h-4" />
           <span className="text-[9px] font-bold leading-none mt-0.5 uppercase">Live</span>
@@ -204,7 +238,7 @@ function AppShell({
         <button
           type="button"
           onClick={() => onNavigate('community')}
-          className={`flex flex-col items-center gap-0.5 text-[11px] font-semibold cursor-pointer ${
+          className={`min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer ${
             currentPage === 'community' ? 'text-[#FFB3BD]' : 'text-white/75'
           }`}
         >
@@ -215,8 +249,8 @@ function AppShell({
         <button
           type="button"
           onClick={handleProfileNav}
-          className={`flex flex-col items-center gap-0.5 text-[11px] font-semibold cursor-pointer ${
-            currentPage === 'dashboard' || currentPage === 'register' ? 'text-[#FFB3BD]' : 'text-white/75'
+          className={`min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer ${
+            currentPage === 'dashboard' ? 'text-[#FFB3BD]' : 'text-white/75'
           }`}
         >
           <UserIcon className="w-5 h-5" />
@@ -231,6 +265,8 @@ export default function App() {
   const [currentPage, setCurrentPage] = useState<AppPage>('home');
   const [customizeSignal, setCustomizeSignal] = useState(0);
   const [liveStatus, setLiveStatus] = useState<LiveStatusResponse | null>(null);
+  const [customPages, setCustomPages] = useState<CustomPage[]>([]);
+  const [activeCustomPageSlug, setActiveCustomPageSlug] = useState<string | null>(null);
 
   const fetchLiveStatus = useCallback(async () => {
     try {
@@ -241,16 +277,32 @@ export default function App() {
     }
   }, []);
 
+  const fetchCustomPages = useCallback(async () => {
+    try {
+      const res = await apiRequest<{ pages: CustomPage[] }>('/api/pages');
+      setCustomPages(res.pages || []);
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
   useEffect(() => {
     void fetchLiveStatus();
+    void fetchCustomPages();
     const timer = setInterval(() => {
       void fetchLiveStatus();
     }, 45_000);
     return () => clearInterval(timer);
-  }, [fetchLiveStatus]);
+  }, [fetchLiveStatus, fetchCustomPages]);
 
   const handleNavigate = useCallback((page: AppPage) => {
     setCurrentPage(page);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleSelectCustomPage = useCallback((slug: string) => {
+    setActiveCustomPageSlug(slug);
+    setCurrentPage('custom-page');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -259,13 +311,9 @@ export default function App() {
     handleNavigate('dashboard');
   }, [handleNavigate]);
 
-  // After login: unregistered -> Registration; registered & active livestream -> Live Attendance (to enter code); else -> Dashboard
+  // After login: active livestream -> Live Attendance (to enter code); else -> Dashboard
   const handleAutoRouteAfterLogin = useCallback(
-    (user: AppUser) => {
-      if (user.status === 'unregistered') {
-        handleNavigate('register');
-        return;
-      }
+    (_user: AppUser) => {
       if (liveStatus?.liveStream && liveStatus.liveStream.status === 'live') {
         handleNavigate('live');
       } else {
@@ -285,6 +333,10 @@ export default function App() {
           customizeSignal={customizeSignal}
           liveStatus={liveStatus}
           onRefreshLive={fetchLiveStatus}
+          customPages={customPages}
+          activeCustomPageSlug={activeCustomPageSlug}
+          onSelectCustomPage={handleSelectCustomPage}
+          onRefreshCustomPages={fetchCustomPages}
         />
       </AuthProvider>
     </ErrorBoundary>

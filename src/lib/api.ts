@@ -73,3 +73,33 @@ export async function downloadAuthenticatedCsv(url: string, filename: string): P
   link.remove();
   URL.revokeObjectURL(objectUrl);
 }
+
+export async function uploadLocalImage(file: File): Promise<string> {
+  const allowedTypes = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
+  if (!allowedTypes.has(file.type.toLowerCase())) {
+    throw new Error('Please choose a PNG, JPG, WEBP, or GIF image file.');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('Image file must be 5 MB or smaller.');
+  }
+
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Unable to read image file.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Unable to read image file.'));
+    reader.readAsDataURL(file);
+  });
+
+  const res = await apiRequest<{ url: string }>('/api/uploads/image', {
+    method: 'POST',
+    requireAuth: true,
+    body: { dataUrl },
+  });
+  return res.url;
+}

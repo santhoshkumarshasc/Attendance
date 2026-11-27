@@ -266,13 +266,13 @@ async function fetchUpcomingStreams(
 
 function closeEndedYouTubeStreams(checkedAt: string): void {
   const activeYtRows = db
-    .prepare("SELECT video_id FROM livestreams WHERE status = 'live' AND video_id NOT LIKE 'LOCAL-%'")
+    .prepare("SELECT video_id FROM livestreams WHERE status = 'live'")
     .all() as { video_id: string }[];
   if (activeYtRows.length === 0) return;
 
   db.transaction(() => {
     db.prepare(
-      "UPDATE livestreams SET status = 'ended', ended_at = ?, attendance_open = 0 WHERE status = 'live' AND video_id NOT LIKE 'LOCAL-%'"
+      "UPDATE livestreams SET status = 'ended', ended_at = ?, attendance_open = 0 WHERE status = 'live'"
     ).run(checkedAt);
     for (const r of activeYtRows) {
       db.prepare('UPDATE attendance_codes SET is_active = 0 WHERE video_id = ?').run(r.video_id);
