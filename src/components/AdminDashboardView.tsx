@@ -1,16 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
+  Award,
   BarChart3,
   CheckCircle2,
   Copy,
   Download,
   Edit3,
   ExternalLink,
-  Eye,
-  EyeOff,
-  FileText,
-  Image as ImageIcon,
   KeyRound,
   Megaphone,
   Pin,
@@ -19,8 +16,8 @@ import {
   Radio,
   RefreshCw,
   Search,
-  Send,
   Shield,
+  Sparkles,
   Square,
   Trash2,
   Upload,
@@ -30,28 +27,49 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest, downloadAuthenticatedCsv, uploadLocalImage } from '../lib/api';
+import { CustomBadgeEmblem, getBadgeTierCardStyle, renderBadgeIcon } from './AchievementBadgeEmblem';
 import type {
   AdminAttendanceRow,
   AdminOverviewResponse,
   AppUser,
   AuditLogEntry,
+  BadgeTier,
   CommunityHubResponse,
   CommunityNotice,
   CommunityPoll,
-  CustomPage,
+  CustomBadge,
+  CustomBadgeIcon,
   LiveStream,
+  UserBadgeAward,
 } from '../types/app';
 
-type AdminTab = 'overview' | 'livestreams' | 'users' | 'attendance' | 'community' | 'pages' | 'settings';
+type AdminTab = 'overview' | 'livestreams' | 'users' | 'attendance' | 'community' | 'badges' | 'settings';
+
+const BADGE_TIER_OPTIONS: { id: BadgeTier; label: string }[] = [
+  { id: 'gold', label: 'Gold' },
+  { id: 'crimson', label: 'Crimson' },
+  { id: 'emerald', label: 'Emerald' },
+  { id: 'silver', label: 'Silver' },
+  { id: 'bronze', label: 'Bronze' },
+];
+
+const BADGE_ICON_OPTIONS: { id: CustomBadgeIcon; label: string }[] = [
+  { id: 'crown', label: 'Crown' },
+  { id: 'trophy', label: 'Trophy' },
+  { id: 'flame', label: 'Flame' },
+  { id: 'award', label: 'Medal' },
+  { id: 'star', label: 'Star' },
+  { id: 'gem', label: 'Gem' },
+  { id: 'zap', label: 'Bolt' },
+  { id: 'shield', label: 'Shield' },
+  { id: 'heart', label: 'Heart' },
+  { id: 'sparkles', label: 'Sparkles' },
+];
 
 export function AdminDashboardView({
   onRefreshGlobalLive,
-  onRefreshCustomPages,
-  onOpenCustomPage,
 }: {
   onRefreshGlobalLive: () => Promise<void>;
-  onRefreshCustomPages?: () => Promise<void>;
-  onOpenCustomPage?: (slug: string) => void;
 }) {
   const { user } = useAuth();
   const [tab, setTab] = useState<AdminTab>('overview');
@@ -69,7 +87,9 @@ export function AdminDashboardView({
   const [attSearch, setAttSearch] = useState('');
   const [attVideoFilter, setAttVideoFilter] = useState('all');
 
-  // Active stream code generation form state
+  // Active stream & YouTube Live activation state
+  const [liveYoutubeUrl, setLiveYoutubeUrl] = useState('');
+  const [liveStreamTitle, setLiveStreamTitle] = useState('');
   const [customCode, setCustomCode] = useState('');
   const [generatedCodeReveal, setGeneratedCodeReveal] = useState<{
     code: string;
@@ -99,23 +119,22 @@ export function AdminDashboardView({
   const [pollQuestion, setPollQuestion] = useState('');
   const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
 
-  // Custom Pages state
-  const [customPages, setCustomPages] = useState<CustomPage[]>([]);
-  const [editingPageId, setEditingPageId] = useState<number | null>(null);
-  const [pageTitle, setPageTitle] = useState('');
-  const [pageSlug, setPageSlug] = useState('');
-  const [pageNavLabel, setPageNavLabel] = useState('');
-  const [pageSubtitle, setPageSubtitle] = useState('');
-  const [pageCategory, setPageCategory] = useState('Info');
-  const [pageCoverUrl, setPageCoverUrl] = useState('');
-  const [pageContent, setPageContent] = useState('');
-  const [pageGallery, setPageGallery] = useState<string[]>([]);
-  const [pageCtaLabel, setPageCtaLabel] = useState('');
-  const [pageCtaUrl, setPageCtaUrl] = useState('');
-  const [pagePublished, setPagePublished] = useState(true);
-  const [pageShowInNav, setPageShowInNav] = useState(true);
-  const [pageSortOrder, setPageSortOrder] = useState('0');
-  const [uploadingPageImage, setUploadingPageImage] = useState<'cover' | 'gallery' | null>(null);
+  // Custom Badges & User Awards state
+  const [customBadges, setCustomBadges] = useState<CustomBadge[]>([]);
+  const [badgeAwards, setBadgeAwards] = useState<UserBadgeAward[]>([]);
+  const [editingBadgeId, setEditingBadgeId] = useState<string | null>(null);
+  const [badgeTitle, setBadgeTitle] = useState('');
+  const [badgeDescription, setBadgeDescription] = useState('');
+  const [badgeTier, setBadgeTier] = useState<BadgeTier>('gold');
+  const [badgeIcon, setBadgeIcon] = useState<CustomBadgeIcon>('crown');
+  const [badgeImageUrl, setBadgeImageUrl] = useState('');
+  const [uploadingBadgeImage, setUploadingBadgeImage] = useState(false);
+
+  // Award Custom Badge to User state
+  const [awardBadgeId, setAwardBadgeId] = useState('');
+  const [awardUserId, setAwardUserId] = useState('');
+  const [awardNote, setAwardNote] = useState('');
+  const [awardFilterSearch, setAwardFilterSearch] = useState('');
 
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -162,9 +181,12 @@ export function AdminDashboardView({
     setPolls(res.polls);
   }, []);
 
-  const loadCustomPages = useCallback(async () => {
-    const res = await apiRequest<{ pages: CustomPage[] }>('/api/admin/pages', { requireAuth: true });
-    setCustomPages(res.pages);
+  const loadCustomBadges = useCallback(async () => {
+    const res = await apiRequest<{ badges: CustomBadge[]; awards: UserBadgeAward[] }>('/api/admin/badges', {
+      requireAuth: true,
+    });
+    setCustomBadges(res.badges || []);
+    setBadgeAwards(res.awards || []);
   }, []);
 
   const loadAuditAndSettings = useCallback(async () => {
@@ -192,9 +214,12 @@ export function AdminDashboardView({
       void loadLivestreams().catch(() => {});
     }
     if (tab === 'community') void loadCommunityHub().catch(() => {});
-    if (tab === 'pages') void loadCustomPages().catch(() => {});
+    if (tab === 'badges') {
+      void loadCustomBadges().catch(() => {});
+      void loadUsers().catch(() => {});
+    }
     if (tab === 'settings') void loadAuditAndSettings().catch(() => {});
-  }, [tab, user, loadUsers, loadAttendance, loadLivestreams, loadCommunityHub, loadCustomPages, loadAuditAndSettings]);
+  }, [tab, user, loadUsers, loadAttendance, loadLivestreams, loadCommunityHub, loadCustomBadges, loadAuditAndSettings]);
 
   if (!user || user.role !== 'admin') {
     return (
@@ -301,15 +326,43 @@ export function AdminDashboardView({
         { method: 'POST', requireAuth: true }
       );
       await Promise.all([loadOverview(), loadLivestreams(), onRefreshGlobalLive()]);
-      if (poll.error) {
-        showNotice('error', poll.error);
-      } else if (poll.liveStream) {
-        showNotice('success', `Detected active livestream: ${poll.liveStream.title}`);
+      if (poll.liveStream) {
+        showNotice('success', `Active livestream synced from Firebase: ${poll.liveStream.title}`);
       } else {
-        showNotice('success', 'YouTube checked: No active livestream right now.');
+        showNotice('success', 'Firebase synced: No active livestream right now.');
       }
     } catch (err) {
-      showNotice('error', err instanceof Error ? err.message : 'YouTube poll failed.');
+      showNotice('error', err instanceof Error ? err.message : 'Firebase live sync failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleActivateYouTubeStream = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!liveYoutubeUrl.trim()) return;
+    setBusy(true);
+    try {
+      const res = await apiRequest<{ liveStream: LiveStream; code: string }>(
+        '/api/admin/livestreams/activate',
+        {
+          method: 'POST',
+          requireAuth: true,
+          body: {
+            youtubeUrl: liveYoutubeUrl.trim(),
+            title: liveStreamTitle.trim() || 'SodaCraftTamil Live Stream',
+            customCode: customCode.trim() || undefined,
+          },
+        }
+      );
+      setGeneratedCodeReveal({ code: res.code });
+      setLiveYoutubeUrl('');
+      setLiveStreamTitle('');
+      setCustomCode('');
+      await Promise.all([loadOverview(), loadLivestreams(), onRefreshGlobalLive()]);
+      showNotice('success', `Livestream "${res.liveStream.title}" is now LIVE with code ${res.code}!`);
+    } catch (err) {
+      showNotice('error', err instanceof Error ? err.message : 'Unable to activate YouTube livestream.');
     } finally {
       setBusy(false);
     }
@@ -339,7 +392,6 @@ export function AdminDashboardView({
     try {
       const res = await apiRequest<{
         code: string;
-        discordResult?: { sent: boolean; reason?: string };
       }>(`/api/admin/livestreams/${overview.activeStream.videoId}/code`, {
         method: 'POST',
         requireAuth: true,
@@ -353,9 +405,7 @@ export function AdminDashboardView({
       await Promise.all([loadOverview(), onRefreshGlobalLive()]);
       showNotice(
         'success',
-        `Today's attendance code activated (valid until livestream ends).${
-          res.discordResult?.sent ? ' Code DM sent on Discord!' : ''
-        }`
+        `Today's attendance code (${res.code}) activated in Firebase (valid until livestream ends).`
       );
     } catch (err) {
       showNotice('error', err instanceof Error ? err.message : 'Failed to generate code.');
@@ -376,25 +426,6 @@ export function AdminDashboardView({
       showNotice('success', open ? 'Attendance opened.' : 'Attendance closed.');
     } catch (err) {
       showNotice('error', err instanceof Error ? err.message : 'Failed to toggle attendance.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSendDiscordSummary = async (videoId: string) => {
-    setBusy(true);
-    try {
-      const res = await apiRequest<{ sent: boolean; reason?: string }>(
-        `/api/admin/livestreams/${videoId}/discord-summary`,
-        { method: 'POST', requireAuth: true }
-      );
-      if (res.sent) {
-        showNotice('success', 'Attendance summary sent to your Discord DM.');
-      } else {
-        showNotice('error', res.reason || 'Discord DM could not be sent.');
-      }
-    } catch (err) {
-      showNotice('error', err instanceof Error ? err.message : 'Discord summary DM failed.');
     } finally {
       setBusy(false);
     }
@@ -479,10 +510,10 @@ export function AdminDashboardView({
     }
   };
 
-  const handleDeleteAttendance = async (recordId: number) => {
+  const handleDeleteAttendance = async (recordId: string) => {
     setBusy(true);
     try {
-      await apiRequest(`/api/admin/attendance/${recordId}`, {
+      await apiRequest(`/api/admin/attendance/${encodeURIComponent(recordId)}`, {
         method: 'DELETE',
         requireAuth: true,
       });
@@ -724,7 +755,7 @@ export function AdminDashboardView({
         body: { settings },
       });
       await Promise.all([loadAuditAndSettings(), onRefreshGlobalLive()]);
-      showNotice('success', 'Admin settings saved & YouTube channel profile synced.');
+      showNotice('success', 'Firebase portal settings saved.');
     } catch (err) {
       showNotice('error', err instanceof Error ? err.message : 'Failed to save settings.');
     } finally {
@@ -732,197 +763,156 @@ export function AdminDashboardView({
     }
   };
 
-  const handleTestDiscord = async () => {
-    setBusy(true);
-    try {
-      const res = await apiRequest<{ sent: boolean; reason?: string }>('/api/admin/discord/test', {
-        method: 'POST',
-        requireAuth: true,
-      });
-      if (res.sent) {
-        showNotice('success', 'Test Discord DM delivered!');
-      } else {
-        showNotice('error', res.reason || 'Discord DM test failed.');
-      }
-      await loadAuditAndSettings();
-    } catch (err) {
-      showNotice('error', err instanceof Error ? err.message : 'Discord DM test failed.');
-    } finally {
-      setBusy(false);
-    }
+  const resetCustomBadgeForm = () => {
+    setEditingBadgeId(null);
+    setBadgeTitle('');
+    setBadgeDescription('');
+    setBadgeTier('gold');
+    setBadgeIcon('crown');
+    setBadgeImageUrl('');
   };
 
-  const resetCustomPageForm = () => {
-    setEditingPageId(null);
-    setPageTitle('');
-    setPageSlug('');
-    setPageNavLabel('');
-    setPageSubtitle('');
-    setPageCategory('Info');
-    setPageCoverUrl('');
-    setPageContent('');
-    setPageGallery([]);
-    setPageCtaLabel('');
-    setPageCtaUrl('');
-    setPagePublished(true);
-    setPageShowInNav(true);
-    setPageSortOrder('0');
+  const startEditCustomBadge = (badge: CustomBadge) => {
+    setEditingBadgeId(badge.id);
+    setBadgeTitle(badge.title);
+    setBadgeDescription(badge.description);
+    setBadgeTier(badge.tier);
+    setBadgeIcon(badge.icon);
+    setBadgeImageUrl(badge.imageUrl || '');
   };
 
-  const startEditCustomPage = (page: CustomPage) => {
-    setEditingPageId(page.id);
-    setPageTitle(page.title);
-    setPageSlug(page.slug);
-    setPageNavLabel(page.navLabel);
-    setPageSubtitle(page.subtitle || '');
-    setPageCategory(page.category || 'Info');
-    setPageCoverUrl(page.coverImageUrl || '');
-    setPageContent(page.content);
-    setPageGallery(page.galleryImages || []);
-    setPageCtaLabel(page.ctaLabel || '');
-    setPageCtaUrl(page.ctaUrl || '');
-    setPagePublished(page.isPublished);
-    setPageShowInNav(page.showInNav);
-    setPageSortOrder(String(page.sortOrder ?? 0));
-  };
-
-  const handleUploadPageCover = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadBadgeArtwork = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    setUploadingPageImage('cover');
+    setUploadingBadgeImage(true);
     try {
       const url = await uploadLocalImage(file);
-      setPageCoverUrl(url);
-      showNotice('success', 'Cover image uploaded from your device.');
+      setBadgeImageUrl(url);
+      showNotice('success', 'Custom badge artwork uploaded from your device.');
     } catch (err) {
-      showNotice('error', err instanceof Error ? err.message : 'Failed to upload cover image.');
+      showNotice('error', err instanceof Error ? err.message : 'Failed to upload badge artwork.');
     } finally {
-      setUploadingPageImage(null);
+      setUploadingBadgeImage(false);
     }
   };
 
-  const handleUploadPageGallery = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    e.target.value = '';
-    if (files.length === 0) return;
-    const remainingSlots = Math.max(0, 12 - pageGallery.length);
-    if (remainingSlots === 0) {
-      showNotice('error', 'Gallery supports up to 12 images per custom page.');
-      return;
-    }
-    setUploadingPageImage('gallery');
-    try {
-      const uploadedUrls: string[] = [];
-      for (const file of files.slice(0, remainingSlots)) {
-        const url = await uploadLocalImage(file);
-        uploadedUrls.push(url);
-      }
-      setPageGallery((prev) => [...prev, ...uploadedUrls].slice(0, 12));
-      showNotice('success', `Uploaded ${uploadedUrls.length} gallery image(s).`);
-    } catch (err) {
-      showNotice('error', err instanceof Error ? err.message : 'Failed to upload gallery image.');
-    } finally {
-      setUploadingPageImage(null);
-    }
-  };
-
-  const handleSaveCustomPage = async (e: React.FormEvent) => {
+  const handleSaveCustomBadge = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     try {
       const payload = {
-        title: pageTitle.trim(),
-        slug: pageSlug.trim() || undefined,
-        navLabel: pageNavLabel.trim() || pageTitle.trim(),
-        subtitle: pageSubtitle.trim() || null,
-        category: pageCategory.trim() || 'Info',
-        coverImageUrl: pageCoverUrl.trim() || null,
-        content: pageContent.trim(),
-        galleryImages: pageGallery,
-        ctaLabel: pageCtaLabel.trim() || null,
-        ctaUrl: pageCtaUrl.trim() || null,
-        isPublished: pagePublished,
-        showInNav: pageShowInNav,
-        sortOrder: Number(pageSortOrder) || 0,
+        title: badgeTitle.trim(),
+        description: badgeDescription.trim(),
+        tier: badgeTier,
+        icon: badgeIcon,
+        imageUrl: badgeImageUrl.trim(),
       };
-      if (editingPageId) {
-        await apiRequest(`/api/admin/pages/${editingPageId}`, {
+      if (editingBadgeId) {
+        await apiRequest(`/api/admin/badges/${encodeURIComponent(editingBadgeId)}`, {
           method: 'PATCH',
           requireAuth: true,
           body: payload,
         });
-        showNotice('success', 'Custom page updated.');
+        showNotice('success', 'Custom badge updated and synced across all awarded members.');
       } else {
-        await apiRequest('/api/admin/pages', {
+        const created = await apiRequest<{ badge: CustomBadge }>('/api/admin/badges', {
           method: 'POST',
           requireAuth: true,
           body: payload,
         });
-        showNotice('success', 'Custom page created and published.');
+        if (!awardBadgeId && created.badge?.id) {
+          setAwardBadgeId(created.badge.id);
+        }
+        showNotice('success', `Custom badge "${payload.title}" created! You can now award it to any user.`);
       }
-      resetCustomPageForm();
-      await Promise.all([loadCustomPages(), onRefreshCustomPages ? onRefreshCustomPages() : Promise.resolve()]);
+      resetCustomBadgeForm();
+      await loadCustomBadges();
     } catch (err) {
-      showNotice('error', err instanceof Error ? err.message : 'Failed to save custom page.');
+      showNotice('error', err instanceof Error ? err.message : 'Failed to save custom badge.');
     } finally {
       setBusy(false);
     }
   };
 
-  const handleTogglePagePublished = async (page: CustomPage) => {
+  const handleDeleteCustomBadge = async (badgeId: string) => {
     setBusy(true);
     try {
-      await apiRequest(`/api/admin/pages/${page.id}`, {
-        method: 'PATCH',
-        requireAuth: true,
-        body: { isPublished: !page.isPublished },
-      });
-      await Promise.all([loadCustomPages(), onRefreshCustomPages ? onRefreshCustomPages() : Promise.resolve()]);
-      showNotice('success', page.isPublished ? 'Page moved to draft.' : 'Page published.');
-    } catch (err) {
-      showNotice('error', err instanceof Error ? err.message : 'Failed to update page status.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleTogglePageNav = async (page: CustomPage) => {
-    setBusy(true);
-    try {
-      await apiRequest(`/api/admin/pages/${page.id}`, {
-        method: 'PATCH',
-        requireAuth: true,
-        body: { showInNav: !page.showInNav },
-      });
-      await Promise.all([loadCustomPages(), onRefreshCustomPages ? onRefreshCustomPages() : Promise.resolve()]);
-      showNotice('success', page.showInNav ? 'Hidden from navigation menu.' : 'Shown in navigation menu.');
-    } catch (err) {
-      showNotice('error', err instanceof Error ? err.message : 'Failed to update page navigation visibility.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleDeleteCustomPage = async (pageId: number) => {
-    setBusy(true);
-    try {
-      await apiRequest(`/api/admin/pages/${pageId}`, {
+      await apiRequest(`/api/admin/badges/${encodeURIComponent(badgeId)}`, {
         method: 'DELETE',
         requireAuth: true,
       });
       setConfirmKey(null);
-      if (editingPageId === pageId) {
-        resetCustomPageForm();
+      if (editingBadgeId === badgeId) {
+        resetCustomBadgeForm();
       }
-      await Promise.all([loadCustomPages(), onRefreshCustomPages ? onRefreshCustomPages() : Promise.resolve()]);
-      showNotice('success', 'Custom page deleted.');
+      if (awardBadgeId === badgeId) {
+        setAwardBadgeId('');
+      }
+      await loadCustomBadges();
+      showNotice('success', 'Custom badge deleted and removed from holders.');
     } catch (err) {
-      showNotice('error', err instanceof Error ? err.message : 'Failed to delete custom page.');
+      showNotice('error', err instanceof Error ? err.message : 'Failed to delete custom badge.');
     } finally {
       setBusy(false);
     }
   };
+
+  const handleAwardCustomBadge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!awardBadgeId || !awardUserId) {
+      showNotice('error', 'Select both a custom badge and a member to award.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await apiRequest('/api/admin/badges/award', {
+        method: 'POST',
+        requireAuth: true,
+        body: {
+          badgeId: awardBadgeId,
+          userId: awardUserId,
+          note: awardNote.trim() || undefined,
+        },
+      });
+      setAwardNote('');
+      await loadCustomBadges();
+      showNotice('success', 'Custom badge awarded to member! It now appears on their Dashboard, Leaderboard & Squad Roster.');
+    } catch (err) {
+      showNotice('error', err instanceof Error ? err.message : 'Failed to award custom badge.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRevokeCustomBadge = async (awardId: string) => {
+    setBusy(true);
+    try {
+      await apiRequest(`/api/admin/badges/awards/${encodeURIComponent(awardId)}`, {
+        method: 'DELETE',
+        requireAuth: true,
+      });
+      setConfirmKey(null);
+      await loadCustomBadges();
+      showNotice('success', 'Custom badge revoked from member.');
+    } catch (err) {
+      showNotice('error', err instanceof Error ? err.message : 'Failed to revoke custom badge.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const filteredBadgeAwards = badgeAwards.filter((award) => {
+    const q = awardFilterSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      award.badgeTitle.toLowerCase().includes(q) ||
+      (award.userName || '').toLowerCase().includes(q) ||
+      (award.userEmail || '').toLowerCase().includes(q) ||
+      (award.userRollNumber || '').toLowerCase().includes(q) ||
+      (award.note || '').toLowerCase().includes(q)
+    );
+  });
 
   const tabs: { id: AdminTab; label: string }[] = [
     { id: 'overview', label: 'Overview' },
@@ -930,7 +920,7 @@ export function AdminDashboardView({
     { id: 'users', label: 'Users' },
     { id: 'attendance', label: 'Attendance' },
     { id: 'community', label: 'Community & Polls' },
-    { id: 'pages', label: 'Custom Pages' },
+    { id: 'badges', label: 'Custom Badges' },
     { id: 'settings', label: 'Audit & Settings' },
   ];
 
@@ -1368,14 +1358,7 @@ export function AdminDashboardView({
                     Livestream &amp; Today&apos;s Attendance Code
                   </h2>
                   <p className="text-xs text-[#6E1420]/80 mt-1">
-                    YouTube API Configured:{' '}
-                    <strong className="text-[#2B0B10]">
-                      {overview?.integrations.youtubeConfigured ? 'Yes' : 'No (Optional)'}
-                    </strong>{' '}
-                    · Discord Bot:{' '}
-                    <strong className="text-[#2B0B10]">
-                      {overview?.integrations.discordConfigured ? 'Connected' : 'Not Set'}
-                    </strong>
+                    Powered 100% by <strong className="text-[#2B0B10]">Firebase Firestore</strong> · Hashed code verification enabled
                   </p>
                 </div>
                 <button
@@ -1385,7 +1368,7 @@ export function AdminDashboardView({
                   className="btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#7C1826] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
-                  <span>Poll YouTube Live</span>
+                  <span>Sync Live State</span>
                 </button>
               </div>
 
@@ -1412,8 +1395,25 @@ export function AdminDashboardView({
                       </strong>
                     </p>
                     {overview.activeCodeMeta && (
-                      <div className="p-3 rounded-xl bg-white/10 border border-white/20 text-xs font-mono text-[#FFF5F5]">
-                        Active Code Hint: <strong className="text-white">{overview.activeCodeMeta.codeHint}</strong> (Valid until livestream ends)
+                      <div className="p-3.5 rounded-xl bg-white/10 border border-white/20 flex items-center justify-between gap-3">
+                        <div className="text-xs font-mono text-[#FFF5F5]">
+                          <p className="text-[10px] uppercase tracking-wider text-[#FFB3BD] font-bold">
+                            Active Live Code (Admin Only)
+                          </p>
+                          <p className="text-lg font-bold text-white tracking-wider mt-0.5">
+                            {overview.activeCodeMeta.plaintextCode || overview.activeCodeMeta.codeHint}
+                          </p>
+                        </div>
+                        {overview.activeCodeMeta.plaintextCode && (
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyCode(overview.activeCodeMeta!.plaintextCode!)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-[#6E1420] text-xs font-bold uppercase cursor-pointer shrink-0"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>{copiedCode ? 'Copied!' : 'Copy'}</span>
+                          </button>
+                        )}
                       </div>
                     )}
 
@@ -1439,16 +1439,6 @@ export function AdminDashboardView({
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => void handleSendDiscordSummary(overview.activeStream!.videoId)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white text-[#6E1420] text-xs font-bold uppercase tracking-wider hover:bg-[#FFF5F5] whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Send className="w-3.5 h-3.5 text-[#7C1826]" />
-                        <span>DM Summary</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={busy}
                         onClick={() => void handleEndLivestream(overview.activeStream!.videoId)}
                         className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#2B080D] border border-white/25 text-white text-xs font-bold uppercase tracking-wider hover:bg-black whitespace-nowrap shrink-0 cursor-pointer"
                       >
@@ -1466,7 +1456,7 @@ export function AdminDashboardView({
                     <div className="flex items-center gap-2 text-[#6E1420]">
                       <KeyRound className="w-4 h-4 text-[#7C1826]" />
                       <h3 className="font-display font-bold text-lg uppercase">
-                        Generate Code for Today&apos;s Attendance
+                        Rotate Today&apos;s Attendance Code
                       </h3>
                     </div>
 
@@ -1488,7 +1478,7 @@ export function AdminDashboardView({
                       disabled={busy}
                       className="btn-smooth w-full py-3 rounded-xl bg-[#7C1826] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] cursor-pointer"
                     >
-                      Generate Code &amp; DM Admin
+                      Generate &amp; Save Live Code
                     </button>
 
                     {generatedCodeReveal && (
@@ -1514,29 +1504,77 @@ export function AdminDashboardView({
                   </form>
                 </div>
               ) : (
-                <div className="p-6 sm:p-7 rounded-3xl crimson-panel border border-white/25 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <form
+                  onSubmit={handleActivateYouTubeStream}
+                  className="p-6 sm:p-7 rounded-3xl crimson-panel border border-white/25 text-white space-y-5"
+                >
                   <div className="space-y-1.5">
                     <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-[#FFB3BD]">
                       <Radio className="w-4 h-4" />
-                      <span>YouTube Auto-Sync Monitor</span>
+                      <span>Firebase YouTube Live Control</span>
                     </span>
                     <h3 className="font-display text-2xl sm:text-3xl font-bold uppercase text-white">
-                      No Active YouTube Livestream
+                      Activate a YouTube Livestream
                     </h3>
                     <p className="text-xs sm:text-sm text-[#FFF5F5]/80 max-w-2xl leading-relaxed">
-                      Attendance opens automatically and generates a live code only when your YouTube channel goes live. Temporary manual stream creation is disabled.
+                      Paste your real YouTube Live URL or Video ID to open live attendance in Firebase and auto-generate today&apos;s hashed secret code.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleRefreshYouTube()}
-                    className="btn-smooth inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-white text-[#6E1420] text-xs font-bold uppercase tracking-wider hover:bg-[#FFF5F5] whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
-                    <span>{busy ? 'Checking YouTube...' : 'Sync YouTube Live Now'}</span>
-                  </button>
-                </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-[#FFB3BD] mb-1">
+                        YouTube Live URL or Video ID *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="https://youtube.com/live/..."
+                        value={liveYoutubeUrl}
+                        onChange={(e) => setLiveYoutubeUrl(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-white text-[#2B0B10] placeholder:text-[#6E1420]/45 text-xs font-mono focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-[#FFB3BD] mb-1">
+                        Livestream Title *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={200}
+                        placeholder="e.g. Minecraft SMP Live Episode 24"
+                        value={liveStreamTitle}
+                        onChange={(e) => setLiveStreamTitle(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-white text-[#2B0B10] placeholder:text-[#6E1420]/45 text-xs focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-[#FFB3BD] mb-1">
+                        Custom Code (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={32}
+                        placeholder="Auto SCT-XXXXXX if empty"
+                        value={customCode}
+                        onChange={(e) => setCustomCode(e.target.value.toUpperCase())}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-white text-[#2B0B10] placeholder:text-[#6E1420]/45 text-xs font-mono uppercase focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="submit"
+                      disabled={busy || !liveYoutubeUrl.trim() || !liveStreamTitle.trim()}
+                      className="btn-smooth inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-white text-[#6E1420] text-xs font-bold uppercase tracking-wider hover:bg-[#FFF5F5] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Radio className="w-3.5 h-3.5 text-[#7C1826]" />
+                      <span>{busy ? 'Activating...' : 'Go Live & Open Attendance'}</span>
+                    </button>
+                  </div>
+                </form>
               )}
             </div>
 
@@ -1616,13 +1654,6 @@ export function AdminDashboardView({
                                   End Stream
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                onClick={() => void handleSendDiscordSummary(s.videoId)}
-                                className="text-xs font-bold uppercase text-[#7C1826] hover:underline cursor-pointer"
-                              >
-                                DM Summary
-                              </button>
                               {confirmKey === `ls-del:${s.videoId}` ? (
                                 <span className="inline-flex items-center gap-1.5">
                                   <button
@@ -2445,16 +2476,16 @@ export function AdminDashboardView({
 
               <div>
                 <label className="block text-xs font-bold uppercase text-[#6E1420] mb-1">
-                  Admin Discord User ID (for Live Code DM)
+                  YouTube Channel Display Name
                 </label>
                 <input
                   type="text"
-                  placeholder="Numeric Discord User ID (e.g. 123456789012345678)"
-                  value={settings.discord_admin_user_id || ''}
+                  placeholder="SodaCraftTamil"
+                  value={settings.youtube_channel_name || ''}
                   onChange={(e) =>
-                    setSettings((s) => ({ ...s, discord_admin_user_id: e.target.value }))
+                    setSettings((s) => ({ ...s, youtube_channel_name: e.target.value }))
                   }
-                  className="w-full px-3.5 py-2 rounded-xl border border-[#7C1826]/20 bg-white text-[#2B0B10] placeholder:text-[#6E1420]/45 font-mono text-xs focus:outline-none focus:border-[#7C1826]"
+                  className="w-full px-3.5 py-2 rounded-xl border border-[#7C1826]/20 bg-white text-[#2B0B10] placeholder:text-[#6E1420]/45 text-xs focus:outline-none focus:border-[#7C1826]"
                 />
               </div>
 
@@ -2465,6 +2496,7 @@ export function AdminDashboardView({
                 <input
                   type="number"
                   min={1}
+                  max={100}
                   value={settings.points_per_attendance || '10'}
                   onChange={(e) =>
                     setSettings((s) => ({ ...s, points_per_attendance: e.target.value }))
@@ -2477,7 +2509,7 @@ export function AdminDashboardView({
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={settings.auto_approve_registrations === 'true'}
+                    checked={settings.auto_approve_registrations !== 'false'}
                     onChange={(e) =>
                       setSettings((s) => ({
                         ...s,
@@ -2488,21 +2520,6 @@ export function AdminDashboardView({
                   />
                   <span>Auto-approve new member registrations</span>
                 </label>
-
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={settings.discord_dm_code_on_live !== 'false'}
-                    onChange={(e) =>
-                      setSettings((s) => ({
-                        ...s,
-                        discord_dm_code_on_live: e.target.checked ? 'true' : 'false',
-                      }))
-                    }
-                    className="accent-[#7C1826]"
-                  />
-                  <span>Auto-DM attendance code to admin when livestream starts</span>
-                </label>
               </div>
 
               <div className="flex flex-wrap gap-2.5 pt-2">
@@ -2511,15 +2528,7 @@ export function AdminDashboardView({
                   disabled={busy}
                   className="btn-smooth px-5 py-2.5 rounded-xl bg-[#7C1826] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] cursor-pointer"
                 >
-                  Save &amp; Sync Channel
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleTestDiscord()}
-                  className="btn-smooth px-4 py-2.5 rounded-xl border border-[#7C1826]/25 bg-[#FDF4F4] text-[#6E1420] text-xs font-bold uppercase tracking-wider hover:bg-[#FDE4E6] cursor-pointer"
-                >
-                  Send Test Discord DM
+                  Save Firebase Settings
                 </button>
               </div>
             </form>
@@ -2592,438 +2601,493 @@ export function AdminDashboardView({
           </div>
         )}
 
-        {tab === 'pages' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Create / Edit Custom Page Form */}
-            <form
-              onSubmit={handleSaveCustomPage}
-              className="lg:col-span-6 crimson-card rounded-[24px] p-6 space-y-4 text-[#2B0B10]"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <FileText className="w-5 h-5 text-[#7C1826]" />
-                  <h2 className="font-display text-xl font-bold uppercase text-[#6E1420]">
-                    {editingPageId ? 'Edit Custom Page' : 'Create Custom Page'}
-                  </h2>
+        {tab === 'badges' && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              {/* Create / Edit Custom Badge Form */}
+              <form
+                onSubmit={handleSaveCustomBadge}
+                className="lg:col-span-6 crimson-card rounded-[24px] p-6 space-y-4 text-[#2B0B10]"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Award className="w-5 h-5 text-[#7C1826]" />
+                    <h2 className="font-display text-xl font-bold uppercase text-[#6E1420]">
+                      {editingBadgeId ? 'Edit Custom Badge' : 'Create Custom Badge'}
+                    </h2>
+                  </div>
+                  {editingBadgeId && (
+                    <button
+                      type="button"
+                      onClick={resetCustomBadgeForm}
+                      className="px-3 py-1 rounded-xl border border-[#7C1826]/25 text-xs font-bold uppercase text-[#6E1420] hover:bg-[#FDF4F4] cursor-pointer"
+                    >
+                      New Badge
+                    </button>
+                  )}
                 </div>
-                {editingPageId && (
-                  <button
-                    type="button"
-                    onClick={resetCustomPageForm}
-                    className="px-3 py-1 rounded-xl border border-[#7C1826]/25 text-xs font-bold uppercase text-[#6E1420] hover:bg-[#FDF4F4] cursor-pointer"
-                  >
-                    New Page
-                  </button>
-                )}
-              </div>
 
-              <p className="text-xs text-[#6E1420]/80 leading-relaxed">
-                Build custom info pages, rules, event guides, or sponsor pages for members. Upload cover banners and gallery photos directly from your device.
-              </p>
+                <p className="text-xs text-[#6E1420]/80 leading-relaxed">
+                  Design exclusive SodaCraftTamil badges (VIP Supporter, Event Winner, OG Member, Moderator) and award them directly to users.
+                </p>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* Live Badge Preview */}
+                <div
+                  className={`rounded-2xl border p-4 flex items-center gap-4 ${
+                    getBadgeTierCardStyle(badgeTier).cardTint
+                  }`}
+                >
+                  <CustomBadgeEmblem
+                    title={badgeTitle.trim() || 'Custom Badge'}
+                    tier={badgeTier}
+                    icon={badgeIcon}
+                    imageUrl={badgeImageUrl.trim()}
+                    size="lg"
+                  />
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <p className="font-display text-lg font-extrabold uppercase text-[#2B0B10] truncate">
+                        {badgeTitle.trim() || 'MVP Supporter'}
+                      </p>
+                      <span
+                        className={`text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+                          getBadgeTierCardStyle(badgeTier).label
+                        }`}
+                      >
+                        {badgeTier} · Admin
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#6E1420]/80 line-clamp-2">
+                      {badgeDescription.trim() || 'Special badge awarded by SodaCraftTamil Admin.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-[#6E1420] mb-1">
+                      Badge Title
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={60}
+                      placeholder="e.g. Tournament Champ"
+                      value={badgeTitle}
+                      onChange={(e) => setBadgeTitle(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl border border-[#7C1826]/20 bg-white text-[#2B0B10] text-sm focus:outline-none focus:border-[#7C1826]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-[#6E1420] mb-1">
+                      Badge Tier Color
+                    </label>
+                    <select
+                      value={badgeTier}
+                      onChange={(e) => setBadgeTier(e.target.value as BadgeTier)}
+                      className="w-full px-3.5 py-2 rounded-xl border border-[#7C1826]/20 bg-white text-[#2B0B10] text-sm focus:outline-none focus:border-[#7C1826]"
+                    >
+                      {BADGE_TIER_OPTIONS.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-xs font-bold uppercase text-[#6E1420] mb-1">
-                    Page Title
+                    Badge Description
                   </label>
                   <input
                     type="text"
                     required
-                    maxLength={120}
-                    placeholder="e.g. SMP Rules & Server IP"
-                    value={pageTitle}
-                    onChange={(e) => setPageTitle(e.target.value)}
+                    maxLength={200}
+                    placeholder="e.g. Awarded for winning the Sunday SMP Bedwars event"
+                    value={badgeDescription}
+                    onChange={(e) => setBadgeDescription(e.target.value)}
                     className="w-full px-3.5 py-2 rounded-xl border border-[#7C1826]/20 bg-white text-[#2B0B10] text-sm focus:outline-none focus:border-[#7C1826]"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-bold uppercase text-[#6E1420] mb-1">
-                    Nav Label
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={40}
-                    placeholder="Short menu label"
-                    value={pageNavLabel}
-                    onChange={(e) => setPageNavLabel(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl border border-[#7C1826]/20 bg-white text-[#2B0B10] text-sm focus:outline-none focus:border-[#7C1826]"
-                  />
-                </div>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-bold uppercase text-[#6E1420] mb-1">
-                    URL Slug (Optional)
+                {/* Icon Picker */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold uppercase text-[#6E1420]">
+                    Badge Emblem Icon
                   </label>
-                  <input
-                    type="text"
-                    maxLength={80}
-                    placeholder="smp-rules"
-                    value={pageSlug}
-                    onChange={(e) => setPageSlug(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl border border-[#7C1826]/20 bg-white text-[#2B0B10] font-mono text-xs focus:outline-none focus:border-[#7C1826]"
-                  />
+                  <div className="grid grid-cols-5 gap-2">
+                    {BADGE_ICON_OPTIONS.map((opt) => {
+                      const active = badgeIcon === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setBadgeIcon(opt.id)}
+                          className={`flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl border text-[10px] font-bold uppercase cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-[#7C1826] text-white border-[#7C1826]'
+                              : 'bg-white text-[#6E1420] border-[#7C1826]/20 hover:bg-[#FDF4F4]'
+                          }`}
+                        >
+                          {renderBadgeIcon(opt.id, 'w-4 h-4')}
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-bold uppercase text-[#6E1420] mb-1">
-                    Category
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={40}
-                    placeholder="Info / Guide / Event"
-                    value={pageCategory}
-                    onChange={(e) => setPageCategory(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl border border-[#7C1826]/20 bg-white text-[#2B0B10] text-xs focus:outline-none focus:border-[#7C1826]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold uppercase text-[#6E1420] mb-1">
-                    Sort Order
-                  </label>
-                  <input
-                    type="number"
-                    value={pageSortOrder}
-                    onChange={(e) => setPageSortOrder(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl border border-[#7C1826]/20 bg-white text-[#2B0B10] text-xs tabular-nums focus:outline-none focus:border-[#7C1826]"
-                  />
-                </div>
-              </div>
 
-              <div>
-                <label className="block text-xs font-bold uppercase text-[#6E1420] mb-1">
-                  Subtitle (Optional)
-                </label>
-                <input
-                  type="text"
-                  maxLength={240}
-                  placeholder="Short description shown in the page hero banner"
-                  value={pageSubtitle}
-                  onChange={(e) => setPageSubtitle(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl border border-[#7C1826]/20 bg-white text-[#2B0B10] text-sm focus:outline-none focus:border-[#7C1826]"
-                />
-              </div>
-
-              {/* Cover Image Upload */}
-              <div className="rounded-2xl bg-[#FDF4F4] border border-[#7C1826]/15 p-3.5 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold uppercase text-[#6E1420]">
-                    Cover Banner Image
-                  </span>
-                  <label className="btn-smooth inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#7C1826] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] cursor-pointer">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>{uploadingPageImage === 'cover' ? 'Uploading...' : 'Upload Local Image'}</span>
+                {/* Optional Custom Artwork Upload */}
+                <div className="rounded-2xl bg-[#FDF4F4] border border-[#7C1826]/15 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase text-[#6E1420]">
+                      Custom Badge Image (Optional)
+                    </span>
+                    <label className="btn-smooth inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#7C1826] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{uploadingBadgeImage ? 'Uploading...' : 'Upload Icon Image'}</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        disabled={uploadingBadgeImage}
+                        onChange={(e) => void handleUploadBadgeArtwork(e)}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
+                  <div className="flex items-center gap-2">
                     <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif"
-                      disabled={uploadingPageImage !== null}
-                      onChange={(e) => void handleUploadPageCover(e)}
-                      className="sr-only"
+                      type="text"
+                      placeholder="Leave blank to use icon emblem, or paste/upload an image"
+                      value={badgeImageUrl}
+                      onChange={(e) => setBadgeImageUrl(e.target.value)}
+                      className="flex-1 px-3 py-2 rounded-xl border border-[#7C1826]/20 bg-white text-[#2B0B10] text-xs focus:outline-none focus:border-[#7C1826]"
                     />
-                  </label>
+                    {badgeImageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setBadgeImageUrl('')}
+                        aria-label="Clear custom badge image"
+                        className="p-2 rounded-xl border border-[#7C1826]/20 bg-white text-[#7C1826] hover:bg-[#FDE4E6] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                <input
-                  type="text"
-                  placeholder="Or paste image URL (https://... or /uploads/...)"
-                  value={pageCoverUrl}
-                  onChange={(e) => setPageCoverUrl(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-[#7C1826]/20 bg-white text-[#2B0B10] text-xs focus:outline-none focus:border-[#7C1826]"
-                />
-
-                {pageCoverUrl && (
-                  <div className="relative rounded-xl overflow-hidden border border-[#7C1826]/20 bg-[#2B080D] max-h-40">
-                    <img
-                      src={pageCoverUrl}
-                      alt="Cover preview"
-                      referrerPolicy="no-referrer"
-                      className="w-full max-h-40 object-cover"
-                    />
+                <div className="flex flex-wrap gap-2.5 pt-1">
+                  <button
+                    type="submit"
+                    disabled={busy || uploadingBadgeImage}
+                    className="btn-smooth px-5 py-2.5 rounded-xl bg-[#7C1826] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] disabled:opacity-60 cursor-pointer"
+                  >
+                    {busy ? 'Saving...' : editingBadgeId ? 'Update Custom Badge' : 'Create Custom Badge'}
+                  </button>
+                  {editingBadgeId && (
                     <button
                       type="button"
-                      onClick={() => setPageCoverUrl('')}
-                      aria-label="Remove cover image"
-                      className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/70 text-white hover:bg-black cursor-pointer"
+                      onClick={resetCustomBadgeForm}
+                      className="px-4 py-2.5 rounded-xl border border-[#7C1826]/25 text-[#6E1420] text-xs font-bold uppercase tracking-wider hover:bg-[#FDF4F4] cursor-pointer"
                     >
-                      <X className="w-3.5 h-3.5" />
+                      Cancel Edit
+                    </button>
+                  )}
+                </div>
+              </form>
+
+              {/* Award Custom Badge to Member Form */}
+              <div className="lg:col-span-6 space-y-6">
+                <form
+                  onSubmit={handleAwardCustomBadge}
+                  className="crimson-card rounded-[24px] p-6 space-y-4 text-[#2B0B10]"
+                >
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-5 h-5 text-[#7C1826]" />
+                    <h2 className="font-display text-xl font-bold uppercase text-[#6E1420]">
+                      Give Badge to User
+                    </h2>
+                  </div>
+                  <p className="text-xs text-[#6E1420]/80 leading-relaxed">
+                    Select any custom badge and grant it directly to a registered member. It appears instantly on their Dashboard, Member Card, Leaderboard, and Squad Roster.
+                  </p>
+
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-[#6E1420] mb-1">
+                      Select Custom Badge
+                    </label>
+                    <select
+                      required
+                      value={awardBadgeId}
+                      onChange={(e) => setAwardBadgeId(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#7C1826]/20 bg-white text-[#2B0B10] text-sm focus:outline-none focus:border-[#7C1826]"
+                    >
+                      <option value="">— Choose a custom badge —</option>
+                      {customBadges.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.title} ({b.tier.toUpperCase()} · {b.awardCount} holders)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-[#6E1420] mb-1">
+                      Select Member ({users.length} registered)
+                    </label>
+                    <select
+                      required
+                      value={awardUserId}
+                      onChange={(e) => setAwardUserId(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#7C1826]/20 bg-white text-[#2B0B10] text-sm focus:outline-none focus:border-[#7C1826]"
+                    >
+                      <option value="">— Choose a user —</option>
+                      {users.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.youtubeChannelTitle || u.fullName}
+                          {u.rollNumber ? ` [${u.rollNumber}]` : ''}
+                          {u.youtubeChannelHandle ? ` · ${u.youtubeChannelHandle}` : ''} ({u.email})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-[#6E1420] mb-1">
+                      Award Note / Reason (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={160}
+                      placeholder="e.g. Top supporter in Friday Night Minecraft Live!"
+                      value={awardNote}
+                      onChange={(e) => setAwardNote(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl border border-[#7C1826]/20 bg-white text-[#2B0B10] text-sm focus:outline-none focus:border-[#7C1826]"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busy || customBadges.length === 0 || users.length === 0}
+                    className="btn-smooth w-full py-2.5 px-5 rounded-xl bg-[#7C1826] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] disabled:opacity-50 cursor-pointer"
+                  >
+                    {busy ? 'Awarding...' : 'Award Custom Badge to User'}
+                  </button>
+                </form>
+
+                {/* Created Custom Badges Catalog */}
+                <div className="crimson-card rounded-[24px] overflow-hidden text-[#2B0B10]">
+                  <div className="px-6 py-4 border-b border-[#7C1826]/12 flex items-center justify-between gap-3">
+                    <h2 className="font-display text-lg font-bold uppercase text-[#6E1420]">
+                      Badge Catalog ({customBadges.length})
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => void loadCustomBadges()}
+                      className="p-2 rounded-xl border border-[#7C1826]/20 text-[#6E1420] hover:bg-[#FDF4F4] cursor-pointer"
+                      title="Refresh custom badges"
+                    >
+                      <RefreshCw className="w-4 h-4" />
                     </button>
                   </div>
-                )}
-              </div>
 
-              <div>
-                <label className="block text-xs font-bold uppercase text-[#6E1420] mb-1">
-                  Page Content (Use ## Heading and - bullet items)
-                </label>
-                <textarea
-                  required
-                  rows={6}
-                  placeholder={`## Welcome to SodaCraftTamil SMP\n\n- Join live streams on YouTube to earn attendance points.\n- Keep chat friendly and respectful.`}
-                  value={pageContent}
-                  onChange={(e) => setPageContent(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#7C1826]/20 bg-white text-[#2B0B10] text-sm focus:outline-none focus:border-[#7C1826]"
-                />
-              </div>
-
-              {/* Gallery Images Upload */}
-              <div className="rounded-2xl bg-[#FDF4F4] border border-[#7C1826]/15 p-3.5 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase text-[#6E1420]">
-                    <ImageIcon className="w-3.5 h-3.5 text-[#7C1826]" />
-                    <span>Gallery Images ({pageGallery.length}/12)</span>
-                  </span>
-                  <label className="btn-smooth inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#7C1826]/25 bg-white text-[#7C1826] text-xs font-bold uppercase tracking-wider hover:bg-[#FDE4E6] cursor-pointer">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>{uploadingPageImage === 'gallery' ? 'Uploading...' : 'Add Local Photos'}</span>
-                    <input
-                      type="file"
-                      multiple
-                      accept="image/png,image/jpeg,image/webp,image/gif"
-                      disabled={uploadingPageImage !== null || pageGallery.length >= 12}
-                      onChange={(e) => void handleUploadPageGallery(e)}
-                      className="sr-only"
-                    />
-                  </label>
-                </div>
-
-                {pageGallery.length > 0 && (
-                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                    {pageGallery.map((imgUrl, idx) => (
-                      <div
-                        key={`${imgUrl}-${idx}`}
-                        className="relative aspect-square rounded-xl overflow-hidden border border-[#7C1826]/20 bg-white"
-                      >
-                        <img
-                          src={imgUrl}
-                          alt={`Gallery item ${idx + 1}`}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPageGallery((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                          aria-label="Remove gallery photo"
-                          className="absolute top-1 right-1 p-1 rounded-md bg-black/70 text-white hover:bg-black cursor-pointer"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
+                  <div className="divide-y divide-[#7C1826]/10 max-h-[340px] overflow-y-auto">
+                    {customBadges.length === 0 ? (
+                      <div className="p-6 text-center space-y-1.5 text-xs text-[#6E1420]/75">
+                        <Award className="w-7 h-7 text-[#7C1826]/45 mx-auto" />
+                        <p className="font-semibold text-[#2B0B10]">No custom badges created yet.</p>
+                        <p>Create your first custom badge on the left, then award it to users.</p>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold uppercase text-[#6E1420] mb-1">
-                    Action Button Text (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={50}
-                    placeholder="e.g. Join Discord Server"
-                    value={pageCtaLabel}
-                    onChange={(e) => setPageCtaLabel(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl border border-[#7C1826]/20 bg-white text-[#2B0B10] text-xs focus:outline-none focus:border-[#7C1826]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold uppercase text-[#6E1420] mb-1">
-                    Action Button URL
-                  </label>
-                  <input
-                    type="url"
-                    placeholder="https://..."
-                    value={pageCtaUrl}
-                    onChange={(e) => setPageCtaUrl(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl border border-[#7C1826]/20 bg-white text-[#2B0B10] text-xs focus:outline-none focus:border-[#7C1826]"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-5 pt-1 text-xs text-[#2B0B10]">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={pagePublished}
-                    onChange={(e) => setPagePublished(e.target.checked)}
-                    className="accent-[#7C1826]"
-                  />
-                  <span>Publish immediately</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={pageShowInNav}
-                    onChange={(e) => setPageShowInNav(e.target.checked)}
-                    className="accent-[#7C1826]"
-                  />
-                  <span>Show in Navbar Pages menu</span>
-                </label>
-              </div>
-
-              <div className="flex flex-wrap gap-2.5 pt-1">
-                <button
-                  type="submit"
-                  disabled={busy || uploadingPageImage !== null}
-                  className="btn-smooth px-5 py-2.5 rounded-xl bg-[#7C1826] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] disabled:opacity-60 cursor-pointer"
-                >
-                  {busy ? 'Saving...' : editingPageId ? 'Update Custom Page' : 'Publish Custom Page'}
-                </button>
-                {editingPageId && (
-                  <button
-                    type="button"
-                    onClick={resetCustomPageForm}
-                    className="px-4 py-2.5 rounded-xl border border-[#7C1826]/25 text-[#6E1420] text-xs font-bold uppercase tracking-wider hover:bg-[#FDF4F4] cursor-pointer"
-                  >
-                    Cancel Edit
-                  </button>
-                )}
-              </div>
-            </form>
-
-            {/* Existing Custom Pages List */}
-            <div className="lg:col-span-6 crimson-card rounded-[24px] overflow-hidden text-[#2B0B10]">
-              <div className="px-6 py-5 border-b border-[#7C1826]/12 flex items-center justify-between gap-3">
-                <h2 className="font-display text-xl font-bold uppercase text-[#6E1420]">
-                  Admin Custom Pages ({customPages.length})
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => void loadCustomPages()}
-                  className="p-2 rounded-xl border border-[#7C1826]/20 text-[#6E1420] hover:bg-[#FDF4F4] cursor-pointer"
-                  title="Refresh custom pages"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="divide-y divide-[#7C1826]/10 max-h-[760px] overflow-y-auto">
-                {customPages.length === 0 ? (
-                  <div className="p-8 text-center space-y-2 text-sm text-[#6E1420]/75">
-                    <FileText className="w-8 h-8 text-[#7C1826]/50 mx-auto" />
-                    <p className="font-semibold text-[#2B0B10]">No custom pages created yet.</p>
-                    <p className="text-xs">
-                      Create your first custom page on the left — published pages appear automatically in the Navbar &amp; Footer.
-                    </p>
-                  </div>
-                ) : (
-                  customPages.map((pg) => (
-                    <div key={pg.id} className="p-5 space-y-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-start gap-3 min-w-0">
-                          {pg.coverImageUrl ? (
-                            <img
-                              src={pg.coverImageUrl}
-                              alt={pg.title}
-                              referrerPolicy="no-referrer"
-                              className="w-16 h-12 rounded-xl object-cover border border-[#7C1826]/20 shrink-0"
+                    ) : (
+                      customBadges.map((b) => (
+                        <div key={b.id} className="p-4 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <CustomBadgeEmblem
+                              title={b.title}
+                              tier={b.tier}
+                              icon={b.icon}
+                              imageUrl={b.imageUrl}
+                              size="md"
                             />
-                          ) : (
-                            <div className="w-16 h-12 rounded-xl bg-[#FDF4F4] border border-[#7C1826]/15 flex items-center justify-center shrink-0">
-                              <FileText className="w-5 h-5 text-[#7C1826]/60" />
-                            </div>
-                          )}
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <p className="font-display text-lg font-bold uppercase text-[#2B0B10] truncate">
-                                {pg.title}
-                              </p>
-                              <span
-                                className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-md ${
-                                  pg.isPublished
-                                    ? 'bg-[#ECFDF5] text-[#047857]'
-                                    : 'bg-[#FDF4F4] text-[#7C1826]'
-                                }`}
-                              >
-                                {pg.isPublished ? 'Published' : 'Draft'}
-                              </span>
-                              {pg.showInNav && (
-                                <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-md bg-[#7C1826]/10 text-[#6E1420]">
-                                  In Nav
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <p className="font-display text-base font-bold uppercase text-[#2B0B10] truncate">
+                                  {b.title}
+                                </p>
+                                <span className="text-[10px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-[#FDF4F4] border border-[#7C1826]/15 text-[#7C1826]">
+                                  {b.awardCount} awarded
                                 </span>
-                              )}
+                              </div>
+                              <p className="text-xs text-[#6E1420]/75 truncate">{b.description}</p>
                             </div>
-                            <p className="text-xs text-[#6E1420]/75 font-mono truncate">
-                              /{pg.slug} · {pg.category} · {pg.galleryImages.length} photo(s)
-                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAwardBadgeId(b.id);
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#FDF4F4] border border-[#7C1826]/20 text-[#7C1826] hover:bg-[#FDE4E6] text-[11px] font-bold uppercase cursor-pointer"
+                            >
+                              Give
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => startEditCustomBadge(b)}
+                              className="p-1.5 rounded-lg border border-[#7C1826]/20 text-[#6E1420] hover:bg-[#FDF4F4] cursor-pointer"
+                              title="Edit badge"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            {confirmKey === `delete-badge-${b.id}` ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleDeleteCustomBadge(b.id)}
+                                  className="px-2 py-1 rounded-lg bg-[#7C1826] text-white text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmKey(null)}
+                                  className="px-2 py-1 rounded-lg border border-[#7C1826]/20 text-[#6E1420] text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmKey(`delete-badge-${b.id}`)}
+                                className="p-1.5 rounded-lg border border-[#7C1826]/20 text-[#7C1826] hover:bg-[#FDF4F4] cursor-pointer"
+                                title="Delete badge"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        {onOpenCustomPage && pg.isPublished && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenCustomPage(pg.slug)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FDF4F4] border border-[#7C1826]/20 text-[#7C1826] hover:bg-[#FDE4E6] text-[11px] font-bold uppercase cursor-pointer"
-                          >
-                            <ExternalLink className="w-3 h-3" />
-                            <span>View</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => startEditCustomPage(pg)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#7C1826]/20 text-[#6E1420] hover:bg-[#FDF4F4] text-[11px] font-bold uppercase cursor-pointer"
-                        >
-                          <Edit3 className="w-3 h-3" />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleTogglePagePublished(pg)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#7C1826]/20 text-[#6E1420] hover:bg-[#FDF4F4] text-[11px] font-bold uppercase cursor-pointer"
-                        >
-                          {pg.isPublished ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                          <span>{pg.isPublished ? 'Unpublish' : 'Publish'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleTogglePageNav(pg)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#7C1826]/20 text-[#6E1420] hover:bg-[#FDF4F4] text-[11px] font-bold uppercase cursor-pointer"
-                        >
-                          <span>{pg.showInNav ? 'Hide Nav' : 'Show Nav'}</span>
-                        </button>
-
-                        {confirmKey === `delete-page-${pg.id}` ? (
-                          <span className="inline-flex items-center gap-1.5 ml-auto">
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleDeleteCustomPage(pg.id)}
-                              className="px-2.5 py-1.5 rounded-lg bg-[#7C1826] text-white text-[11px] font-bold uppercase cursor-pointer"
-                            >
-                              Confirm Delete
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmKey(null)}
-                              className="px-2 py-1.5 rounded-lg border border-[#7C1826]/20 text-[#6E1420] text-[11px] font-bold uppercase cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmKey(`delete-page-${pg.id}`)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#7C1826]/20 text-[#7C1826] hover:bg-[#FDF4F4] text-[11px] font-bold uppercase ml-auto cursor-pointer"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                            <span>Delete</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))
-                )}
+                      ))
+                    )}
+                  </div>
+                </div>
               </div>
+            </div>
+
+            {/* Awarded User Badges Table */}
+            <div className="crimson-card rounded-[24px] overflow-hidden text-[#2B0B10]">
+              <div className="px-6 py-5 border-b border-[#7C1826]/12 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-xl font-bold uppercase text-[#6E1420]">
+                    Badges Awarded to Users ({filteredBadgeAwards.length})
+                  </h2>
+                  <p className="text-xs text-[#6E1420]/75">
+                    Every custom badge awarded below is live on the member&apos;s Dashboard, Leaderboard, and Squad Roster.
+                  </p>
+                </div>
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-[#6E1420]/55 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    placeholder="Search user, roll no, badge..."
+                    value={awardFilterSearch}
+                    onChange={(e) => setAwardFilterSearch(e.target.value)}
+                    className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#7C1826]/20 bg-white text-xs text-[#2B0B10] focus:outline-none focus:border-[#7C1826]"
+                  />
+                </div>
+              </div>
+
+              {filteredBadgeAwards.length === 0 ? (
+                <div className="p-8 text-center text-sm text-[#6E1420]/75">
+                  No custom badges have been awarded yet. Use &ldquo;Give Badge to User&rdquo; above to award one.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-[#7C1826]/12 text-xs font-bold uppercase text-[#6E1420]/70 bg-[#FDF4F4]/70">
+                        <th className="py-3.5 px-6">Badge</th>
+                        <th className="py-3.5 px-4">Member</th>
+                        <th className="py-3.5 px-4">Award Note</th>
+                        <th className="py-3.5 px-4">Awarded Date</th>
+                        <th className="py-3.5 px-6 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#7C1826]/10 text-sm">
+                      {filteredBadgeAwards.map((award) => (
+                        <tr key={award.id} className="hover:bg-[#FDF4F4]/60">
+                          <td className="py-3.5 px-6">
+                            <div className="flex items-center gap-2.5">
+                              <CustomBadgeEmblem
+                                title={award.badgeTitle}
+                                tier={award.badgeTier}
+                                icon={award.badgeIcon}
+                                imageUrl={award.badgeImageUrl}
+                                size="sm"
+                              />
+                              <div>
+                                <p className="font-bold text-xs uppercase text-[#2B0B10]">
+                                  {award.badgeTitle}
+                                </p>
+                                <p className="text-[10px] font-mono uppercase text-[#7C1826]">
+                                  {award.badgeTier}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <p className="font-semibold text-xs text-[#2B0B10]">{award.userName || 'Member'}</p>
+                            <p className="text-[11px] font-mono text-[#6E1420]/75">
+                              {award.userRollNumber ? `${award.userRollNumber} · ` : ''}
+                              {award.userEmail || award.userId}
+                            </p>
+                          </td>
+                          <td className="py-3.5 px-4 text-xs text-[#6E1420]/85 max-w-xs truncate">
+                            {award.note || award.badgeDescription}
+                          </td>
+                          <td className="py-3.5 px-4 text-xs font-mono text-[#6E1420]/75 tabular-nums whitespace-nowrap">
+                            {new Date(award.awardedAt).toLocaleDateString()}
+                          </td>
+                          <td className="py-3.5 px-6 text-right">
+                            {confirmKey === `revoke-award-${award.id}` ? (
+                              <span className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleRevokeCustomBadge(award.id)}
+                                  className="px-2.5 py-1 rounded-lg bg-[#7C1826] text-white text-[11px] font-bold uppercase cursor-pointer"
+                                >
+                                  Revoke
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmKey(null)}
+                                  className="px-2 py-1 rounded-lg border border-[#7C1826]/20 text-[#6E1420] text-[11px] font-bold uppercase cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmKey(`revoke-award-${award.id}`)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#7C1826]/20 text-[#7C1826] hover:bg-[#FDF4F4] text-[11px] font-bold uppercase cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Revoke</span>
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
         )}

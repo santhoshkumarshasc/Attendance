@@ -1,0 +1,2495 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import type {
+  AchievementBadge,
+  AdminAttendanceRow,
+  AdminOverviewResponse,
+  AppUser,
+  AttendanceRecord,
+  AuditLogEntry,
+  BadgeTier,
+  ChannelInfo,
+  CommunityHubResponse,
+  CommunityNotice,
+  CommunityPoll,
+  CustomBadge,
+  CustomBadgeIcon,
+  DashboardResponse,
+  LeaderboardEntry,
+  LiveStatusResponse,
+  LiveStream,
+  ProfileAccentColor,
+  ProfileAvatarFrame,
+  ProfileCardTheme,
+  PublicRosterMember,
+  RankTierInfo,
+  UserBadgeAward,
+  UserRole,
+  UserStatus,
+} from '../types/app';
+
+const DEFAULT_CHANNEL_LOGO = '/assets/aistudio/image_59f0ecd8.png';
+const BOOTSTRAPPED_ADMIN_EMAILS = new Set([
+  'rtmgamertamil@gmail.com',
+  'teamsodacrafttamil@gmail.com',
+  'gitsmesk@gmail.com',
+]);
+
+export interface ProfileCustomizationPayload {
+  fullName: string;
+  photoUrl: string;
+  gamingHandle: string;
+  bio: string;
+  favoriteGame: string;
+  squadTag: string;
+  discordTag: string;
+  cardTheme: ProfileCardTheme;
+  accentColor: ProfileAccentColor;
+  avatarFrame: ProfileAvatarFrame;
+  showHandlePublic: boolean;
+  showGamePublic: boolean;
+}
+
+function toIsoString(val: unknown, fallback?: string): string {
+  if (!val) return fallback ?? new Date().toISOString();
+  if (typeof val === 'string') return val;
+  if (val instanceof Timestamp) return val.toDate().toISOString();
+  if (typeof val === 'object' && val !== null && 'toDate' in val && typeof (val as any).toDate === 'function') {
+    return (val as any).toDate().toISOString();
+  }
+  return fallback ?? new Date().toISOString();
+}
+
+function clampString(val: unknown, maxLen: number): string {
+  if (typeof val !== 'string') return '';
+  return val.trim().slice(0, maxLen);
+}
+
+function buildSafeFullName(rawName: string | null | undefined, email: string): string {
+  const emailFallback = (email.split('@')[0] || 'Member').trim();
+  const candidate = (rawName || '').trim() || emailFallback || 'Member';
+  return candidate.slice(0, 120);
+}
+
+function formatRollNumber(seq: number): string {
+  return `SCT-${String(seq).padStart(3, '0')}`;
+}
+
+function formatRegisterNumber(seq: number): string {
+  const year = new Date().getFullYear();
+  return `REG-${year}-${String(seq).padStart(3, '0')}`;
+}
+
+export function extractYouTubeVideoId(input: string): string | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
+    const vParam = parsed.searchParams.get('v');
+    if (vParam && /^[a-zA-Z0-9_-]{11}$/.test(vParam)) return vParam;
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    if (parsed.hostname.includes('youtu.be') && parts[0] && /^[a-zA-Z0-9_-]{11}$/.test(parts[0])) {
+      return parts[0];
+    }
+    const markerIdx = parts.findIndex((p) => p === 'live' || p === 'embed' || p === 'shorts' || p === 'v');
+    if (markerIdx >= 0 && parts[markerIdx + 1] && /^[a-zA-Z0-9_-]{11}$/.test(parts[markerIdx + 1])) {
+      return parts[markerIdx + 1];
+    }
+  } catch {
+    // Fallback regex
+  }
+  const match = trimmed.match(/(?:v=|youtu\.be\/|\/live\/|\/embed\/)([a-zA-Z0-9_-]{11})/);
+  return match ? match[1] : null;
+}
+
+export async function sha256Hex(message: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const data = encoder.encode(message);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function generateRandomAttendanceCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  let suffix = '';
+  for (let i = 0; i < 6; i++) {
+    suffix += chars[bytes[i] % chars.length];
+  }
+  return `SCT-${suffix}`;
+}
+
+function buildCodeHint(code: string): string {
+  const clean = code.trim().toUpperCase();
+  if (clean.length <= 2) return '***';
+  return `${clean.slice(0, 2)}${'*'.repeat(Math.max(2, clean.length - 3))}${clean.slice(-1)}`;
+}
+
+function slugify(input: string): string {
+  return (
+    input
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 72) || `page-${Date.now()}`
+  );
+}
+
+export function computeRankTier(points: number): RankTierInfo {
+  const tiers = [
+    { name: 'Bronze Viewer', min: 0 },
+    { name: 'Silver Regular', min: 30 },
+    { name: 'Gold Supporter', min: 100 },
+    { name: 'Platinum Squad', min: 250 },
+    { name: 'Diamond Legend', min: 500 },
+  ];
+  let idx = 0;
+  for (let i = 0; i < tiers.length; i++) {
+    if (points >= tiers[i].min) idx = i;
+  }
+  const current = tiers[idx];
+  const next = idx < tiers.length - 1 ? tiers[idx + 1] : null;
+  const progressPercent = next
+    ? Math.min(100, Math.max(0, Math.round(((points - current.min) / (next.min - current.min)) * 100)))
+    : 100;
+  return {
+    name: current.name,
+    currentPoints: points,
+    nextTierName: next ? next.name : null,
+    nextTierPoints: next ? next.min : null,
+    progressPercent,
+  };
+}
+
+export function computeAchievements(
+  u: Pick<AppUser, 'points' | 'youtubeChannelId' | 'gamingHandle' | 'favoriteGame' | 'bio'>,
+  totalAttended: number,
+  streak: number
+): AchievementBadge[] {
+  return [
+    {
+      id: 'first-stream',
+      label: 'First Check-In',
+      badgeTitle: 'Rookie Flame',
+      tier: 'bronze',
+      icon: 'first-stream',
+      description: 'Marked attendance on your first livestream',
+      unlocked: totalAttended >= 1,
+    },
+    {
+      id: 'regular',
+      label: 'Stream Regular',
+      badgeTitle: 'Silver Regular',
+      tier: 'silver',
+      icon: 'regular',
+      description: 'Attended 5 or more community livestreams',
+      unlocked: totalAttended >= 5,
+    },
+    {
+      id: 'veteran',
+      label: 'Stream Veteran',
+      badgeTitle: 'Golden Veteran',
+      tier: 'gold',
+      icon: 'veteran',
+      description: 'Attended 10 or more community livestreams',
+      unlocked: totalAttended >= 10,
+    },
+    {
+      id: 'streak-3',
+      label: 'Hot Streak',
+      badgeTitle: 'Streak Igniter',
+      tier: 'crimson',
+      icon: 'streak-3',
+      description: 'Reached a 3-livestream attendance streak',
+      unlocked: streak >= 3,
+    },
+    {
+      id: 'streak-7',
+      label: 'Unstoppable',
+      badgeTitle: 'Unbroken Legend',
+      tier: 'gold',
+      icon: 'streak-7',
+      description: 'Reached a 7-livestream attendance streak',
+      unlocked: streak >= 7,
+    },
+    {
+      id: 'centurion',
+      label: '100 Points Club',
+      badgeTitle: 'Centurion Crest',
+      tier: 'emerald',
+      icon: 'centurion',
+      description: 'Earned 100+ verified attendance points',
+      unlocked: u.points >= 100,
+    },
+    {
+      id: 'youtube-connected',
+      label: 'YouTube Connected',
+      badgeTitle: 'Channel Verified',
+      tier: 'crimson',
+      icon: 'youtube',
+      description: 'Connected your YouTube channel profile',
+      unlocked: Boolean(u.youtubeChannelId),
+    },
+    {
+      id: 'styled-profile',
+      label: 'Profile Styled',
+      badgeTitle: 'Identity Crafter',
+      tier: 'silver',
+      icon: 'styled',
+      description: 'Customized your gaming handle, game, or bio',
+      unlocked: Boolean(u.gamingHandle || u.favoriteGame || u.bio),
+    },
+  ];
+}
+
+function mapUserDocToAppUser(uid: string, data: Record<string, any>): AppUser {
+  const email = typeof data.email === 'string' ? data.email.toLowerCase() : '';
+  const role: UserRole =
+    data.role === 'admin' || BOOTSTRAPPED_ADMIN_EMAILS.has(email) ? 'admin' : 'member';
+  const status: UserStatus =
+    data.status === 'pending' ||
+    data.status === 'approved' ||
+    data.status === 'rejected' ||
+    data.status === 'suspended'
+      ? data.status
+      : 'approved';
+
+  return {
+    id: uid,
+    fullName: typeof data.fullName === 'string' && data.fullName ? data.fullName : 'Member',
+    email,
+    photoUrl: typeof data.photoUrl === 'string' ? data.photoUrl : '',
+    registerNumber: typeof data.registerNumber === 'string' && data.registerNumber ? data.registerNumber : null,
+    rollNumber: typeof data.rollNumber === 'string' && data.rollNumber ? data.rollNumber : null,
+    status,
+    role,
+    points: typeof data.points === 'number' ? data.points : 0,
+    bio: typeof data.bio === 'string' ? data.bio : '',
+    gamingHandle: typeof data.gamingHandle === 'string' ? data.gamingHandle : '',
+    favoriteGame: typeof data.favoriteGame === 'string' ? data.favoriteGame : '',
+    squadTag: typeof data.squadTag === 'string' ? data.squadTag : '',
+    discordTag: typeof data.discordTag === 'string' ? data.discordTag : '',
+    cardTheme:
+      data.cardTheme === 'white' || data.cardTheme === 'black' || data.cardTheme === 'red'
+        ? data.cardTheme
+        : 'black',
+    accentColor:
+      data.accentColor === 'red' ||
+      data.accentColor === 'gold' ||
+      data.accentColor === 'emerald' ||
+      data.accentColor === 'cyan' ||
+      data.accentColor === 'violet'
+        ? data.accentColor
+        : 'red',
+    avatarFrame:
+      data.avatarFrame === 'none' ||
+      data.avatarFrame === 'accent' ||
+      data.avatarFrame === 'gold' ||
+      data.avatarFrame === 'glow'
+        ? data.avatarFrame
+        : 'none',
+    showHandlePublic: data.showHandlePublic !== false,
+    showGamePublic: data.showGamePublic !== false,
+    youtubeChannelId: typeof data.youtubeChannelId === 'string' ? data.youtubeChannelId : '',
+    youtubeChannelTitle: typeof data.youtubeChannelTitle === 'string' ? data.youtubeChannelTitle : '',
+    youtubeChannelHandle: typeof data.youtubeChannelHandle === 'string' ? data.youtubeChannelHandle : '',
+    youtubeChannelAvatar: typeof data.youtubeChannelAvatar === 'string' ? data.youtubeChannelAvatar : '',
+    youtubeChannelUrl: typeof data.youtubeChannelUrl === 'string' ? data.youtubeChannelUrl : '',
+    youtubeSubscriberCount:
+      typeof data.youtubeSubscriberCount === 'number' ? data.youtubeSubscriberCount : 0,
+    registeredAt:
+      typeof data.registeredAt === 'string' && data.registeredAt
+        ? data.registeredAt
+        : toIsoString(data.createdAt),
+    createdAt: toIsoString(data.createdAt),
+  };
+}
+
+function mapLivestreamDoc(id: string, data: Record<string, any>): LiveStream {
+  return {
+    videoId: typeof data.videoId === 'string' ? data.videoId : id,
+    title: typeof data.title === 'string' ? data.title : 'SodaCraftTamil Livestream',
+    thumbnailUrl:
+      typeof data.thumbnailUrl === 'string' && data.thumbnailUrl
+        ? data.thumbnailUrl
+        : `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+    channelId: typeof data.channelId === 'string' ? data.channelId : '',
+    channelName: typeof data.channelName === 'string' ? data.channelName : 'SodaCraftTamil',
+    channelLogo:
+      typeof data.channelLogo === 'string' && data.channelLogo ? data.channelLogo : DEFAULT_CHANNEL_LOGO,
+    youtubeUrl:
+      typeof data.youtubeUrl === 'string' && data.youtubeUrl
+        ? data.youtubeUrl
+        : `https://www.youtube.com/watch?v=${id}`,
+    startedAt: toIsoString(data.startedAt),
+    endedAt: typeof data.endedAt === 'string' && data.endedAt ? data.endedAt : null,
+    status: data.status === 'live' ? 'live' : 'ended',
+    attendanceOpen: Boolean(data.attendanceOpen),
+    attendanceCount: typeof data.attendanceCount === 'number' ? data.attendanceCount : 0,
+  };
+}
+
+function requireSignedInUser() {
+  const current = auth.currentUser;
+  if (!current || !current.email) {
+    throw new Error('Please sign in with Google to continue.');
+  }
+  return current;
+}
+
+async function isCurrentUserAdmin(): Promise<boolean> {
+  const current = auth.currentUser;
+  if (!current || !current.email || !current.emailVerified) return false;
+  if (BOOTSTRAPPED_ADMIN_EMAILS.has(current.email.toLowerCase())) return true;
+  try {
+    const adminSnap = await getDoc(doc(db, 'admins', current.uid));
+    return adminSnap.exists();
+  } catch {
+    return false;
+  }
+}
+
+async function requireAdminActor() {
+  const current = requireSignedInUser();
+  const ok = await isCurrentUserAdmin();
+  if (!ok) {
+    throw new Error('Administrator access required.');
+  }
+  return current;
+}
+
+async function writeAuditLog(action: string, targetType: string, targetId: string, details: string) {
+  const current = auth.currentUser;
+  if (!current?.email) return;
+  const numericId = Date.now() * 1000 + Math.floor(Math.random() * 1000);
+  const logId = `log_${numericId}`;
+  try {
+    await setDoc(doc(db, 'audit_logs', logId), {
+      logId,
+      numericId,
+      actorEmail: current.email.toLowerCase().slice(0, 254),
+      action: action.slice(0, 80),
+      targetType: targetType.slice(0, 64),
+      targetId: targetId.slice(0, 128),
+      details: details.slice(0, 500),
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // Audit logging is best-effort and never blocks primary admin action
+  }
+}
+
+async function loadGeneralSettings() {
+  const defaults = {
+    youtubeChannelHandle: '@SodaCraftTamil',
+    youtubeChannelId: '',
+    youtubeChannelName: 'SodaCraftTamil',
+    youtubeChannelLogo: DEFAULT_CHANNEL_LOGO,
+    pointsPerAttendance: 10,
+    autoApproveRegistrations: true,
+  };
+  try {
+    const snap = await getDoc(doc(db, 'app_settings', 'general'));
+    if (!snap.exists()) return defaults;
+    const d = snap.data();
+    return {
+      youtubeChannelHandle:
+        typeof d.youtubeChannelHandle === 'string' && d.youtubeChannelHandle
+          ? d.youtubeChannelHandle
+          : defaults.youtubeChannelHandle,
+      youtubeChannelId: typeof d.youtubeChannelId === 'string' ? d.youtubeChannelId : '',
+      youtubeChannelName:
+        typeof d.youtubeChannelName === 'string' && d.youtubeChannelName
+          ? d.youtubeChannelName
+          : defaults.youtubeChannelName,
+      youtubeChannelLogo:
+        typeof d.youtubeChannelLogo === 'string' && d.youtubeChannelLogo
+          ? d.youtubeChannelLogo
+          : defaults.youtubeChannelLogo,
+      pointsPerAttendance:
+        typeof d.pointsPerAttendance === 'number' && d.pointsPerAttendance >= 1
+          ? Math.min(100, Math.round(d.pointsPerAttendance))
+          : 10,
+      autoApproveRegistrations: d.autoApproveRegistrations !== false,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+async function allocateMemberSequence(): Promise<number> {
+  const counterRef = doc(db, 'counters', 'member_sequence');
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(counterRef);
+      if (!snap.exists()) {
+        tx.set(counterRef, {
+          nextSequence: 1,
+          updatedAt: serverTimestamp(),
+        });
+        return 1;
+      }
+      const prev = typeof snap.data().nextSequence === 'number' ? snap.data().nextSequence : 0;
+      const next = prev + 1;
+      tx.update(counterRef, {
+        nextSequence: next,
+        updatedAt: serverTimestamp(),
+      });
+      return next;
+    });
+  } catch {
+    return Math.floor((Date.now() % 900000) + 100);
+  }
+}
+
+export async function getOrCreateCurrentUser(): Promise<AppUser> {
+  const current = requireSignedInUser();
+  const uid = current.uid;
+  const email = current.email!.toLowerCase().slice(0, 254);
+  const profileRef = doc(db, 'user_profiles', uid);
+  const publicRef = doc(db, 'public_profiles', uid);
+
+  let snap;
+  try {
+    snap = await getDoc(profileRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `user_profiles/${uid}`);
+  }
+
+  const adminStatus = await isCurrentUserAdmin();
+  const settings = await loadGeneralSettings();
+  const nowIso = new Date().toISOString();
+
+  if (!snap.exists() || !('status' in snap.data())) {
+    const existingData = snap.exists() ? snap.data() : null;
+    const seq = await allocateMemberSequence();
+    const rollNumber =
+      typeof existingData?.rollNumber === 'string' && existingData.rollNumber
+        ? existingData.rollNumber
+        : formatRollNumber(seq);
+    const registerNumber =
+      typeof existingData?.registerNumber === 'string' && existingData.registerNumber
+        ? existingData.registerNumber
+        : formatRegisterNumber(seq);
+    const fullName =
+      typeof existingData?.fullName === 'string' && existingData.fullName.trim()
+        ? existingData.fullName.trim().slice(0, 120)
+        : buildSafeFullName(current.displayName, email);
+    const photoUrl =
+      typeof existingData?.photoUrl === 'string' && existingData.photoUrl.trim()
+        ? existingData.photoUrl.trim().slice(0, 160000)
+        : (current.photoURL || '').trim().slice(0, 1024);
+
+    const role: UserRole = adminStatus ? 'admin' : 'member';
+    const status: UserStatus = adminStatus || settings.autoApproveRegistrations ? 'approved' : 'pending';
+
+    const profilePayload = {
+      uid,
+      fullName,
+      email,
+      photoUrl,
+      rollNumber,
+      registerNumber,
+      status,
+      role,
+      points: 0,
+      streamsAttended: 0,
+      lastAttendedVideoId: '',
+      bio: '',
+      gamingHandle: '',
+      favoriteGame: '',
+      squadTag: '',
+      discordTag: '',
+      cardTheme: 'black' as ProfileCardTheme,
+      accentColor: 'red' as ProfileAccentColor,
+      avatarFrame: 'none' as ProfileAvatarFrame,
+      showHandlePublic: true,
+      showGamePublic: true,
+      youtubeChannelId: '',
+      youtubeChannelTitle: '',
+      youtubeChannelHandle: '',
+      youtubeChannelAvatar: '',
+      youtubeChannelUrl: '',
+      youtubeSubscriberCount: 0,
+      registeredAt: nowIso,
+      createdAt: existingData?.createdAt || serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    const publicPayload = {
+      memberId: uid,
+      isPublic: true,
+      fullName,
+      photoUrl,
+      gamingHandle: '',
+      favoriteGame: '',
+      squadTag: '',
+      bio: '',
+      cardTheme: 'black' as ProfileCardTheme,
+      accentColor: 'red' as ProfileAccentColor,
+      avatarFrame: 'none' as ProfileAvatarFrame,
+      youtubeChannelId: '',
+      youtubeChannelTitle: '',
+      youtubeChannelHandle: '',
+      youtubeChannelAvatar: '',
+      youtubeChannelUrl: '',
+      youtubeSubscriberCount: 0,
+      points: 0,
+      streamsAttended: 0,
+      lastAttendedVideoId: '',
+      recentAttendanceDates: [] as string[],
+      status,
+      updatedAt: serverTimestamp(),
+    };
+
+    try {
+      const batch = writeBatch(db);
+      if (snap.exists()) {
+        batch.update(profileRef, profilePayload);
+      } else {
+        batch.set(profileRef, profilePayload);
+      }
+      batch.set(publicRef, publicPayload);
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `user_profiles/${uid}`);
+    }
+
+    const fresh = await getDoc(profileRef);
+    return mapUserDocToAppUser(uid, fresh.data() || profilePayload);
+  }
+
+  // Ensure public_profiles doc exists for existing users too
+  const data = snap.data();
+  const publicSnap = await getDoc(publicRef).catch(() => null);
+  if (!publicSnap || !publicSnap.exists()) {
+    try {
+      await setDoc(publicRef, {
+        memberId: uid,
+        isPublic: true,
+        fullName: clampString(data.fullName, 120) || buildSafeFullName(current.displayName, email),
+        photoUrl: clampString(data.photoUrl, 160000),
+        gamingHandle: data.showHandlePublic === false ? '' : clampString(data.gamingHandle, 64),
+        favoriteGame: data.showGamePublic === false ? '' : clampString(data.favoriteGame, 80),
+        squadTag: clampString(data.squadTag, 32),
+        bio: clampString(data.bio, 300),
+        cardTheme: data.cardTheme || 'black',
+        accentColor: data.accentColor || 'red',
+        avatarFrame: data.avatarFrame || 'none',
+        youtubeChannelId: clampString(data.youtubeChannelId, 128),
+        youtubeChannelTitle: clampString(data.youtubeChannelTitle, 120),
+        youtubeChannelHandle: clampString(data.youtubeChannelHandle, 80),
+        youtubeChannelAvatar: clampString(data.youtubeChannelAvatar, 1024),
+        youtubeChannelUrl: clampString(data.youtubeChannelUrl, 512),
+        youtubeSubscriberCount: typeof data.youtubeSubscriberCount === 'number' ? data.youtubeSubscriberCount : 0,
+        points: typeof data.points === 'number' ? data.points : 0,
+        streamsAttended: typeof data.streamsAttended === 'number' ? data.streamsAttended : 0,
+        lastAttendedVideoId: clampString(data.lastAttendedVideoId, 128),
+        recentAttendanceDates: [],
+        status: data.status || 'approved',
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-fatal sync
+    }
+  }
+
+  return mapUserDocToAppUser(uid, data);
+}
+
+export async function updateCurrentUserProfile(input: ProfileCustomizationPayload): Promise<{ user: AppUser; message: string }> {
+  const current = requireSignedInUser();
+  const uid = current.uid;
+  const fullName = clampString(input.fullName, 120);
+  if (!fullName) {
+    throw new Error('Display name cannot be empty.');
+  }
+
+  const photoUrl = clampString(input.photoUrl, 160000);
+  const gamingHandle = clampString(input.gamingHandle, 64);
+  const bio = clampString(input.bio, 300);
+  const favoriteGame = clampString(input.favoriteGame, 80);
+  const squadTag = clampString(input.squadTag, 32);
+  const discordTag = clampString(input.discordTag, 64);
+  const cardTheme: ProfileCardTheme =
+    input.cardTheme === 'white' || input.cardTheme === 'black' || input.cardTheme === 'red'
+      ? input.cardTheme
+      : 'black';
+  const accentColor: ProfileAccentColor =
+    input.accentColor === 'red' ||
+    input.accentColor === 'gold' ||
+    input.accentColor === 'emerald' ||
+    input.accentColor === 'cyan' ||
+    input.accentColor === 'violet'
+      ? input.accentColor
+      : 'red';
+  const avatarFrame: ProfileAvatarFrame =
+    input.avatarFrame === 'none' ||
+    input.avatarFrame === 'accent' ||
+    input.avatarFrame === 'gold' ||
+    input.avatarFrame === 'glow'
+      ? input.avatarFrame
+      : 'none';
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'user_profiles', uid), {
+    fullName,
+    photoUrl,
+    gamingHandle,
+    bio,
+    favoriteGame,
+    squadTag,
+    discordTag,
+    cardTheme,
+    accentColor,
+    avatarFrame,
+    showHandlePublic: Boolean(input.showHandlePublic),
+    showGamePublic: Boolean(input.showGamePublic),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'public_profiles', uid), {
+    fullName,
+    photoUrl,
+    gamingHandle: input.showHandlePublic ? gamingHandle : '',
+    favoriteGame: input.showGamePublic ? favoriteGame : '',
+    squadTag,
+    bio,
+    cardTheme,
+    accentColor,
+    avatarFrame,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `user_profiles/${uid}`);
+  }
+
+  const updated = await getOrCreateCurrentUser();
+  return { user: updated, message: 'Profile saved to Firebase.' };
+}
+
+export async function linkYouTubeChannelInFirestore(channelInput: string): Promise<{
+  connected: boolean;
+  message: string;
+  user: AppUser;
+}> {
+  const current = requireSignedInUser();
+  const uid = current.uid;
+  const raw = channelInput.trim();
+  if (!raw) {
+    throw new Error('Please enter your YouTube @handle or channel URL.');
+  }
+
+  let handle = '';
+  let channelId = '';
+  let channelUrl = '';
+  let channelTitle = '';
+
+  const cleaned = raw.replace(/^https?:\/\/(www\.|m\.)?youtube\.com\//i, '').replace(/\/+$/, '');
+
+  if (/^UC[a-zA-Z0-9_-]{20,}$/.test(cleaned)) {
+    channelId = cleaned;
+    channelUrl = `https://www.youtube.com/channel/${channelId}`;
+    channelTitle = current.displayName || channelId;
+  } else if (/^channel\/(UC[a-zA-Z0-9_-]{20,})/i.test(cleaned)) {
+    channelId = cleaned.match(/^channel\/(UC[a-zA-Z0-9_-]{20,})/i)![1];
+    channelUrl = `https://www.youtube.com/channel/${channelId}`;
+    channelTitle = current.displayName || channelId;
+  } else {
+    const rawHandle = cleaned.replace(/^@/, '').replace(/^(c|user)\//i, '').split(/[/?#]/)[0].trim();
+    const safeHandle = rawHandle.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 60);
+    if (!safeHandle || safeHandle.length < 2) {
+      throw new Error('Please enter a valid YouTube @handle (e.g. @YourChannel) or channel URL.');
+    }
+    handle = `@${safeHandle}`;
+    channelId = `yt_${safeHandle.toLowerCase()}`;
+    channelUrl = `https://www.youtube.com/${handle}`;
+    channelTitle = safeHandle;
+  }
+
+  const existingUser = await getOrCreateCurrentUser();
+  const avatar = existingUser.photoUrl || (current.photoURL || '').slice(0, 1024);
+
+  const ytFields = {
+    youtubeChannelId: channelId.slice(0, 128),
+    youtubeChannelTitle: channelTitle.slice(0, 120),
+    youtubeChannelHandle: handle.slice(0, 80),
+    youtubeChannelAvatar: avatar.slice(0, 1024),
+    youtubeChannelUrl: channelUrl.slice(0, 512),
+    youtubeSubscriberCount: existingUser.youtubeSubscriberCount || 0,
+    updatedAt: serverTimestamp(),
+  };
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'user_profiles', uid), ytFields);
+  batch.update(doc(db, 'public_profiles', uid), ytFields);
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `user_profiles/${uid}`);
+  }
+
+  const refreshed = await getOrCreateCurrentUser();
+  return {
+    connected: true,
+    message: `Linked YouTube channel ${handle || channelTitle} to your Firebase profile!`,
+    user: refreshed,
+  };
+}
+
+export async function listLivestreams(): Promise<LiveStream[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'livestreams'), where('isPublic', '==', true)));
+    const items = snap.docs.map((d) => mapLivestreamDoc(d.id, d.data()));
+    return items.sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'livestreams');
+  }
+}
+
+export async function getLiveStatus(): Promise<LiveStatusResponse> {
+  const [settings, streams, publicSnap] = await Promise.all([
+    loadGeneralSettings(),
+    listLivestreams().catch(() => [] as LiveStream[]),
+    getDocs(query(collection(db, 'public_profiles'), where('isPublic', '==', true))).catch(() => null),
+  ]);
+
+  const activeStream = streams.find((s) => s.status === 'live') || null;
+  const totalAttendanceMarked = streams.reduce((acc, s) => acc + (s.attendanceCount || 0), 0);
+  const registeredMembers = publicSnap ? publicSnap.size : 0;
+
+  const channelHandle = settings.youtubeChannelHandle.startsWith('@')
+    ? settings.youtubeChannelHandle
+    : `@${settings.youtubeChannelHandle}`;
+
+  const channelInfo: ChannelInfo = {
+    channelId: settings.youtubeChannelId || '',
+    channelHandle,
+    channelName: settings.youtubeChannelName || 'SodaCraftTamil',
+    channelLogo: settings.youtubeChannelLogo || DEFAULT_CHANNEL_LOGO,
+    channelUrl: `https://www.youtube.com/${channelHandle}`,
+  };
+
+  return {
+    configured: true,
+    error: null,
+    lastCheckedAt: new Date().toISOString(),
+    channelInfo,
+    liveStream: activeStream,
+    upcomingStreams: [],
+    currentAttendanceCount: activeStream?.attendanceCount ?? 0,
+    activeCodeExpiresAt: null,
+    communityStats: {
+      registeredMembers,
+      livestreamsTracked: streams.length,
+      totalAttendanceMarked,
+    },
+  };
+}
+
+export async function getUserAttendanceRecords(uid: string): Promise<AttendanceRecord[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'attendance'), where('userId', '==', uid)));
+    const rows: AttendanceRecord[] = snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        videoId: String(data.videoId || ''),
+        title: String(data.streamTitle || 'Livestream'),
+        streamDate: toIsoString(data.streamDate),
+        markedAt: toIsoString(data.markedAt),
+        pointsAwarded: typeof data.pointsAwarded === 'number' ? data.pointsAwarded : 10,
+        source: data.source === 'manual' ? 'manual' : 'code',
+        status: 'Verified Present',
+        youtubeUrl: String(data.youtubeUrl || ''),
+        thumbnailUrl: typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : undefined,
+      };
+    });
+    rows.sort((a, b) => new Date(b.markedAt).getTime() - new Date(a.markedAt).getTime());
+    return rows.map((r, i) => ({ ...r, serialNumber: i + 1 }));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'attendance');
+  }
+}
+
+function computeAttendanceStreak(userRecords: AttendanceRecord[], allStreams: LiveStream[]): number {
+  if (userRecords.length === 0) return 0;
+  if (allStreams.length === 0) return userRecords.length;
+  const attendedSet = new Set(userRecords.map((r) => r.videoId));
+  let streak = 0;
+  for (const stream of allStreams) {
+    if (attendedSet.has(stream.videoId)) {
+      streak++;
+    } else if (streak > 0) {
+      break;
+    }
+  }
+  return streak;
+}
+
+export async function getDashboardData(): Promise<DashboardResponse> {
+  const user = await getOrCreateCurrentUser();
+  const [records, streams, customBadges] = await Promise.all([
+    getUserAttendanceRecords(user.id),
+    listLivestreams().catch(() => [] as LiveStream[]),
+    getUserCustomBadges(user.id),
+  ]);
+
+  const activeStream = streams.find((s) => s.status === 'live') || null;
+  const alreadyMarkedCurrent = Boolean(
+    activeStream && records.some((r) => r.videoId === activeStream.videoId)
+  );
+  const totalAttended = records.length;
+  const totalPoints = user.points;
+  const streak = computeAttendanceStreak(records, streams);
+  const attendancePercentage =
+    streams.length > 0 ? Math.min(100, Math.round((totalAttended / streams.length) * 100)) : 0;
+
+  return {
+    user,
+    stats: {
+      totalAttended,
+      totalPoints,
+      streak,
+      attendancePercentage,
+    },
+    rankTier: computeRankTier(totalPoints),
+    achievements: computeAchievements(user, totalAttended, streak),
+    customBadges,
+    alreadyMarkedCurrent,
+    recentActivity: records.slice(0, 12),
+  };
+}
+
+export async function markAttendanceWithCode(rawCode: string): Promise<{
+  message: string;
+  markedAt: string;
+  pointsAwarded: number;
+  newlyUnlockedBadges: AchievementBadge[];
+}> {
+  const current = requireSignedInUser();
+  const uid = current.uid;
+  const normalizedCode = rawCode.trim().toUpperCase();
+  if (!normalizedCode) {
+    throw new Error('Please enter the livestream attendance code.');
+  }
+
+  const user = await getOrCreateCurrentUser();
+  if (user.status !== 'approved') {
+    throw new Error('Your membership account is not approved for attendance yet.');
+  }
+
+  const streamsSnap = await getDocs(
+    query(collection(db, 'livestreams'), where('isPublic', '==', true))
+  );
+  const activeDoc = streamsSnap.docs.find((d) => d.data().status === 'live');
+  if (!activeDoc) {
+    throw new Error('There is no active livestream right now.');
+  }
+
+  const streamData = activeDoc.data();
+  const videoId = activeDoc.id;
+  if (!streamData.attendanceOpen || !streamData.codeHash) {
+    throw new Error('Attendance is currently closed for this livestream.');
+  }
+
+  const submittedHash = await sha256Hex(`${videoId}:${normalizedCode}`);
+  if (submittedHash !== streamData.codeHash) {
+    throw new Error('Invalid attendance code. Check the live stream and try again.');
+  }
+
+  const recordId = `${videoId}_${uid}`;
+  const attRef = doc(db, 'attendance', recordId);
+  const existingAtt = await getDoc(attRef);
+  if (existingAtt.exists()) {
+    throw new Error('Your attendance for this livestream has already been marked.');
+  }
+
+  const [prevRecords, allStreams, publicSnap] = await Promise.all([
+    getUserAttendanceRecords(uid),
+    listLivestreams(),
+    getDoc(doc(db, 'public_profiles', uid)),
+  ]);
+  const prevStreak = computeAttendanceStreak(prevRecords, allStreams);
+  const prevBadges = computeAchievements(user, prevRecords.length, prevStreak);
+
+  const pointsAwarded =
+    typeof streamData.pointsPerAttendance === 'number' && streamData.pointsPerAttendance >= 1
+      ? streamData.pointsPerAttendance
+      : 10;
+  const nowIso = new Date().toISOString();
+
+  const existingRecentDates: string[] = Array.isArray(publicSnap.data()?.recentAttendanceDates)
+    ? publicSnap.data()!.recentAttendanceDates.filter((x: unknown) => typeof x === 'string')
+    : [];
+  const nextRecentDates = [...existingRecentDates, nowIso].slice(-50);
+
+  const nextPoints = user.points + pointsAwarded;
+  const prevStreamsCount =
+    typeof publicSnap.data()?.streamsAttended === 'number'
+      ? publicSnap.data()!.streamsAttended
+      : prevRecords.length;
+  const nextStreamsCount = prevStreamsCount + 1;
+  const nextStreamAttendanceCount =
+    (typeof streamData.attendanceCount === 'number' ? streamData.attendanceCount : 0) + 1;
+
+  const batch = writeBatch(db);
+  batch.set(attRef, {
+    recordId,
+    userId: uid,
+    videoId,
+    streamTitle: String(streamData.title || 'Livestream').slice(0, 200),
+    streamDate: toIsoString(streamData.startedAt, nowIso).slice(0, 64),
+    youtubeUrl: String(streamData.youtubeUrl || `https://www.youtube.com/watch?v=${videoId}`).slice(0, 512),
+    thumbnailUrl: String(streamData.thumbnailUrl || '').slice(0, 1024),
+    pointsAwarded,
+    source: 'code',
+    codeHash: submittedHash,
+    markedAt: nowIso,
+    createdAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'user_profiles', uid), {
+    points: nextPoints,
+    streamsAttended: nextStreamsCount,
+    lastAttendedVideoId: videoId,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'public_profiles', uid), {
+    points: nextPoints,
+    streamsAttended: nextStreamsCount,
+    lastAttendedVideoId: videoId,
+    recentAttendanceDates: nextRecentDates,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'livestreams', videoId), {
+    attendanceCount: nextStreamAttendanceCount,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `attendance/${recordId}`);
+  }
+
+  const nextRecords: AttendanceRecord[] = [
+    {
+      id: recordId,
+      videoId,
+      title: String(streamData.title || 'Livestream'),
+      streamDate: toIsoString(streamData.startedAt, nowIso),
+      markedAt: nowIso,
+      pointsAwarded,
+      source: 'code',
+      youtubeUrl: String(streamData.youtubeUrl || ''),
+    },
+    ...prevRecords,
+  ];
+  const nextStreak = computeAttendanceStreak(nextRecords, allStreams);
+  const nextBadges = computeAchievements({ ...user, points: nextPoints }, nextRecords.length, nextStreak);
+  const prevUnlockedSet = new Set(prevBadges.filter((b) => b.unlocked).map((b) => b.id));
+  const newlyUnlockedBadges = nextBadges.filter((b) => b.unlocked && !prevUnlockedSet.has(b.id));
+
+  return {
+    message: `Attendance verified! +${pointsAwarded} points added to your SodaCraftTamil profile.`,
+    markedAt: nowIso,
+    pointsAwarded,
+    newlyUnlockedBadges,
+  };
+}
+
+export async function getFilteredAttendanceHistory(params: {
+  search?: string;
+  from?: string;
+  to?: string;
+  sort?: string;
+}): Promise<{ records: AttendanceRecord[] }> {
+  const current = requireSignedInUser();
+  let rows = await getUserAttendanceRecords(current.uid);
+
+  if (params.search) {
+    const q = params.search.trim().toLowerCase();
+    rows = rows.filter((r) => r.title.toLowerCase().includes(q));
+  }
+  if (params.from) {
+    const fromMs = new Date(params.from).getTime();
+    if (!Number.isNaN(fromMs)) {
+      rows = rows.filter((r) => new Date(r.streamDate).getTime() >= fromMs);
+    }
+  }
+  if (params.to) {
+    const toMs = new Date(params.to).getTime() + 86_400_000 - 1;
+    if (!Number.isNaN(toMs)) {
+      rows = rows.filter((r) => new Date(r.streamDate).getTime() <= toMs);
+    }
+  }
+
+  if (params.sort === 'oldest') {
+    rows.sort((a, b) => new Date(a.markedAt).getTime() - new Date(b.markedAt).getTime());
+  } else if (params.sort === 'title') {
+    rows.sort((a, b) => a.title.localeCompare(b.title));
+  } else {
+    rows.sort((a, b) => new Date(b.markedAt).getTime() - new Date(a.markedAt).getTime());
+  }
+
+  return {
+    records: rows.map((r, i) => ({ ...r, serialNumber: i + 1 })),
+  };
+}
+
+export async function getLeaderboard(
+  period: 'all' | 'monthly' | 'weekly'
+): Promise<{ entries: LeaderboardEntry[]; totalTracked: number }> {
+  const [settings, badgesByUser] = await Promise.all([
+    loadGeneralSettings(),
+    getPublicAwardsGroupedByUser(),
+  ]);
+  let snap;
+  try {
+    snap = await getDocs(query(collection(db, 'public_profiles'), where('isPublic', '==', true)));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'public_profiles');
+  }
+
+  const nowMs = Date.now();
+  const windowMs = period === 'weekly' ? 7 * 86_400_000 : period === 'monthly' ? 30 * 86_400_000 : 0;
+
+  const rawEntries = snap.docs
+    .map((d): LeaderboardEntry | null => {
+      const data = d.data();
+      if (data.status && data.status !== 'approved') return null;
+
+      let points = typeof data.points === 'number' ? data.points : 0;
+      let streamsAttended = typeof data.streamsAttended === 'number' ? data.streamsAttended : 0;
+
+      if (windowMs > 0) {
+        const dates: string[] = Array.isArray(data.recentAttendanceDates)
+          ? data.recentAttendanceDates
+          : [];
+        const inWindow = dates.filter((iso) => {
+          const ms = new Date(iso).getTime();
+          return !Number.isNaN(ms) && nowMs - ms <= windowMs;
+        }).length;
+        streamsAttended = inWindow;
+        points = inWindow * settings.pointsPerAttendance;
+      }
+
+      return {
+        rank: 0,
+        memberId: d.id,
+        fullName: String(data.fullName || 'Member'),
+        gamingHandle: String(data.gamingHandle || ''),
+        favoriteGame: String(data.favoriteGame || ''),
+        squadTag: String(data.squadTag || ''),
+        bio: String(data.bio || ''),
+        cardTheme: (data.cardTheme || 'black') as ProfileCardTheme,
+        accentColor: (data.accentColor || 'red') as ProfileAccentColor,
+        avatarFrame: (data.avatarFrame || 'none') as ProfileAvatarFrame,
+        rankTier: computeRankTier(typeof data.points === 'number' ? data.points : points).name,
+        photoUrl: String(data.photoUrl || ''),
+        youtubeChannelId: String(data.youtubeChannelId || ''),
+        youtubeChannelTitle: String(data.youtubeChannelTitle || ''),
+        youtubeChannelHandle: String(data.youtubeChannelHandle || ''),
+        youtubeChannelAvatar: String(data.youtubeChannelAvatar || ''),
+        youtubeChannelUrl: String(data.youtubeChannelUrl || ''),
+        youtubeSubscriberCount:
+          typeof data.youtubeSubscriberCount === 'number' ? data.youtubeSubscriberCount : 0,
+        streamsAttended,
+        points,
+        customBadges: badgesByUser.get(d.id) || [],
+      };
+    })
+    .filter((item): item is LeaderboardEntry => item !== null)
+    .sort((a, b) => {
+      if (b.points !== a.points) return b.points - a.points;
+      if (b.streamsAttended !== a.streamsAttended) return b.streamsAttended - a.streamsAttended;
+      return a.fullName.localeCompare(b.fullName);
+    });
+
+  const ranked = rawEntries.map((entry, idx) => ({ ...entry, rank: idx + 1 }));
+  return { entries: ranked, totalTracked: ranked.length };
+}
+
+export async function getCommunityHub(): Promise<CommunityHubResponse> {
+  const currentUid = auth.currentUser?.uid || null;
+  const [noticesSnap, pollsSnap, publicSnap, badgesByUser] = await Promise.all([
+    getDocs(query(collection(db, 'community_notices'), where('isPublished', '==', true))).catch(() => null),
+    getDocs(query(collection(db, 'community_polls'), where('isPublished', '==', true))).catch(() => null),
+    getDocs(query(collection(db, 'public_profiles'), where('isPublic', '==', true))).catch(() => null),
+    getPublicAwardsGroupedByUser(),
+  ]);
+
+  const notices: CommunityNotice[] = (noticesSnap?.docs || [])
+    .map((d) => {
+      const data = d.data();
+      return {
+        id: typeof data.numericId === 'number' ? data.numericId : 1,
+        title: String(data.title || ''),
+        category: (data.category || 'Schedule') as CommunityNotice['category'],
+        body: String(data.body || ''),
+        eventDate: typeof data.eventDate === 'string' && data.eventDate ? data.eventDate : null,
+        isPinned: Boolean(data.isPinned),
+        createdAt: toIsoString(data.createdAt),
+      };
+    })
+    .sort((a, b) => {
+      if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
+
+  const polls: CommunityPoll[] = await Promise.all(
+    (pollsSnap?.docs || []).map(async (d) => {
+      const data = d.data();
+      const options: string[] = Array.isArray(data.options) ? data.options : [];
+      const counts: number[] = Array.isArray(data.optionCounts) ? data.optionCounts : [];
+      let myVote: number | null = null;
+      if (currentUid) {
+        try {
+          const voteSnap = await getDoc(doc(db, 'community_polls', d.id, 'votes', currentUid));
+          if (voteSnap.exists() && typeof voteSnap.data().optionIndex === 'number') {
+            myVote = voteSnap.data().optionIndex;
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
+      return {
+        id: typeof data.numericId === 'number' ? data.numericId : 1,
+        question: String(data.question || ''),
+        options: options.map((label, index) => ({
+          index,
+          label: String(label),
+          votes: typeof counts[index] === 'number' ? counts[index] : 0,
+        })),
+        totalVotes: typeof data.totalVotes === 'number' ? data.totalVotes : 0,
+        isOpen: Boolean(data.isOpen),
+        myVote,
+        createdAt: toIsoString(data.createdAt),
+      };
+    })
+  );
+  polls.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const roster: PublicRosterMember[] = (publicSnap?.docs || [])
+    .map((d): PublicRosterMember | null => {
+      const data = d.data();
+      if (data.status && data.status !== 'approved') return null;
+      const points = typeof data.points === 'number' ? data.points : 0;
+      return {
+        memberId: d.id,
+        fullName: String(data.fullName || 'Member'),
+        photoUrl: String(data.photoUrl || ''),
+        gamingHandle: String(data.gamingHandle || ''),
+        favoriteGame: String(data.favoriteGame || ''),
+        squadTag: String(data.squadTag || ''),
+        bio: String(data.bio || ''),
+        cardTheme: (data.cardTheme || 'black') as ProfileCardTheme,
+        accentColor: (data.accentColor || 'red') as ProfileAccentColor,
+        avatarFrame: (data.avatarFrame || 'none') as ProfileAvatarFrame,
+        youtubeChannelId: String(data.youtubeChannelId || ''),
+        youtubeChannelTitle: String(data.youtubeChannelTitle || ''),
+        youtubeChannelHandle: String(data.youtubeChannelHandle || ''),
+        youtubeChannelAvatar: String(data.youtubeChannelAvatar || ''),
+        youtubeChannelUrl: String(data.youtubeChannelUrl || ''),
+        youtubeSubscriberCount:
+          typeof data.youtubeSubscriberCount === 'number' ? data.youtubeSubscriberCount : 0,
+        points,
+        streamsAttended: typeof data.streamsAttended === 'number' ? data.streamsAttended : 0,
+        rankTier: computeRankTier(points).name,
+        customBadges: badgesByUser.get(d.id) || [],
+      };
+    })
+    .filter((m): m is PublicRosterMember => m !== null)
+    .sort((a, b) => b.points - a.points || a.fullName.localeCompare(b.fullName));
+
+  return { notices, polls, roster };
+}
+
+export async function voteOnCommunityPoll(pollNumericId: number, optionIndex: number): Promise<{ message: string }> {
+  const current = requireSignedInUser();
+  const uid = current.uid;
+  const pollId = `poll_${pollNumericId}`;
+  const pollRef = doc(db, 'community_polls', pollId);
+  const voteRef = doc(db, 'community_polls', pollId, 'votes', uid);
+
+  const [pollSnap, prevVoteSnap] = await Promise.all([getDoc(pollRef), getDoc(voteRef)]);
+  if (!pollSnap.exists()) {
+    throw new Error('Poll not found.');
+  }
+  const pollData = pollSnap.data();
+  if (!pollData.isOpen) {
+    throw new Error('This poll is closed.');
+  }
+  const options: string[] = Array.isArray(pollData.options) ? pollData.options : [];
+  if (optionIndex < 0 || optionIndex >= options.length) {
+    throw new Error('Invalid poll option.');
+  }
+
+  const prevCounts: number[] = Array.isArray(pollData.optionCounts)
+    ? [...pollData.optionCounts]
+    : options.map(() => 0);
+  const prevChoice =
+    prevVoteSnap.exists() && typeof prevVoteSnap.data().optionIndex === 'number'
+      ? prevVoteSnap.data().optionIndex
+      : null;
+
+  if (prevChoice === optionIndex) {
+    return { message: 'Your vote is already recorded for this option.' };
+  }
+
+  let nextTotal = typeof pollData.totalVotes === 'number' ? pollData.totalVotes : 0;
+  if (prevChoice !== null && prevChoice >= 0 && prevChoice < prevCounts.length) {
+    prevCounts[prevChoice] = Math.max(0, (prevCounts[prevChoice] || 0) - 1);
+  } else {
+    nextTotal += 1;
+  }
+  prevCounts[optionIndex] = (prevCounts[optionIndex] || 0) + 1;
+
+  const batch = writeBatch(db);
+  batch.set(voteRef, {
+    userId: uid,
+    optionIndex,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(pollRef, {
+    optionCounts: prevCounts,
+    totalVotes: nextTotal,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `community_polls/${pollId}/votes/${uid}`);
+  }
+
+  return { message: prevChoice !== null ? 'Your vote has been updated!' : 'Vote submitted!' };
+}
+
+const VALID_BADGE_TIERS: BadgeTier[] = ['bronze', 'silver', 'gold', 'crimson', 'emerald'];
+const VALID_BADGE_ICONS: CustomBadgeIcon[] = [
+  'crown',
+  'trophy',
+  'flame',
+  'award',
+  'zap',
+  'shield',
+  'star',
+  'heart',
+  'gem',
+  'sparkles',
+];
+
+function sanitizeBadgeTier(raw: unknown): BadgeTier {
+  return typeof raw === 'string' && VALID_BADGE_TIERS.includes(raw as BadgeTier)
+    ? (raw as BadgeTier)
+    : 'gold';
+}
+
+function sanitizeBadgeIcon(raw: unknown): CustomBadgeIcon {
+  return typeof raw === 'string' && VALID_BADGE_ICONS.includes(raw as CustomBadgeIcon)
+    ? (raw as CustomBadgeIcon)
+    : 'crown';
+}
+
+function mapCustomBadgeDoc(id: string, data: Record<string, any>, awardCount = 0): CustomBadge {
+  return {
+    id,
+    title: String(data.title || 'Custom Badge'),
+    description: String(data.description || ''),
+    tier: sanitizeBadgeTier(data.tier),
+    icon: sanitizeBadgeIcon(data.icon),
+    imageUrl: String(data.imageUrl || ''),
+    isActive: data.isActive !== false,
+    awardCount,
+    createdBy: String(data.createdBy || 'SodaCraftTamil Admin'),
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+function mapUserBadgeAwardDoc(id: string, data: Record<string, any>): UserBadgeAward {
+  return {
+    id,
+    badgeId: String(data.badgeId || ''),
+    userId: String(data.userId || ''),
+    badgeTitle: String(data.badgeTitle || 'Custom Badge'),
+    badgeDescription: String(data.badgeDescription || ''),
+    badgeTier: sanitizeBadgeTier(data.badgeTier),
+    badgeIcon: sanitizeBadgeIcon(data.badgeIcon),
+    badgeImageUrl: String(data.badgeImageUrl || ''),
+    note: String(data.note || ''),
+    awardedBy: String(data.awardedBy || 'SodaCraftTamil Admin'),
+    awardedAt: toIsoString(data.awardedAt),
+  };
+}
+
+async function getUserCustomBadges(uid: string): Promise<UserBadgeAward[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'user_badges'), where('userId', '==', uid)));
+    return snap.docs
+      .map((d) => mapUserBadgeAwardDoc(d.id, d.data()))
+      .sort((a, b) => new Date(b.awardedAt).getTime() - new Date(a.awardedAt).getTime());
+  } catch {
+    return [];
+  }
+}
+
+async function getPublicAwardsGroupedByUser(): Promise<Map<string, UserBadgeAward[]>> {
+  const map = new Map<string, UserBadgeAward[]>();
+  try {
+    const snap = await getDocs(query(collection(db, 'user_badges'), where('isPublic', '==', true)));
+    for (const d of snap.docs) {
+      const award = mapUserBadgeAwardDoc(d.id, d.data());
+      const list = map.get(award.userId) || [];
+      list.push(award);
+      map.set(award.userId, list);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => new Date(b.awardedAt).getTime() - new Date(a.awardedAt).getTime());
+    }
+  } catch {
+    // Non-fatal
+  }
+  return map;
+}
+
+/* ============================================================================
+ * ADMIN OPERATIONS (100% Firestore — Strictly Admin Only)
+ * ========================================================================== */
+
+export async function getAdminUsers(params?: { search?: string; status?: string }): Promise<{ users: AppUser[] }> {
+  await requireAdminActor();
+  let snap;
+  try {
+    snap = await getDocs(collection(db, 'user_profiles'));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'user_profiles');
+  }
+
+  let users = snap.docs.map((d) => mapUserDocToAppUser(d.id, d.data()));
+  if (params?.status && params.status !== 'all') {
+    users = users.filter((u) => u.status === params.status);
+  }
+  if (params?.search) {
+    const q = params.search.trim().toLowerCase();
+    users = users.filter(
+      (u) =>
+        u.fullName.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        (u.rollNumber || '').toLowerCase().includes(q) ||
+        (u.registerNumber || '').toLowerCase().includes(q) ||
+        (u.youtubeChannelTitle || '').toLowerCase().includes(q) ||
+        (u.youtubeChannelHandle || '').toLowerCase().includes(q)
+    );
+  }
+  users.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  return { users };
+}
+
+export async function getAdminAttendance(params?: {
+  search?: string;
+  videoId?: string;
+}): Promise<{ records: AdminAttendanceRow[] }> {
+  await requireAdminActor();
+  const [attSnap, usersRes] = await Promise.all([
+    getDocs(collection(db, 'attendance')),
+    getAdminUsers(),
+  ]);
+  const userMap = new Map(usersRes.users.map((u) => [u.id, u]));
+
+  let rows: AdminAttendanceRow[] = attSnap.docs.map((d) => {
+    const data = d.data();
+    const u = userMap.get(String(data.userId || ''));
+    return {
+      id: d.id,
+      userId: String(data.userId || ''),
+      videoId: String(data.videoId || ''),
+      fullName: u?.fullName || 'Member',
+      email: u?.email || '',
+      registerNumber: u?.registerNumber || null,
+      rollNumber: u?.rollNumber || null,
+      youtubeChannelTitle: u?.youtubeChannelTitle || null,
+      youtubeChannelHandle: u?.youtubeChannelHandle || null,
+      streamTitle: String(data.streamTitle || 'Livestream'),
+      streamDate: toIsoString(data.streamDate),
+      pointsAwarded: typeof data.pointsAwarded === 'number' ? data.pointsAwarded : 10,
+      source: data.source === 'manual' ? 'manual' : 'code',
+      markedAt: toIsoString(data.markedAt),
+    };
+  });
+
+  if (params?.videoId && params.videoId !== 'all') {
+    rows = rows.filter((r) => r.videoId === params.videoId);
+  }
+  if (params?.search) {
+    const q = params.search.trim().toLowerCase();
+    rows = rows.filter(
+      (r) =>
+        r.fullName.toLowerCase().includes(q) ||
+        r.email.toLowerCase().includes(q) ||
+        (r.rollNumber || '').toLowerCase().includes(q) ||
+        (r.registerNumber || '').toLowerCase().includes(q) ||
+        r.streamTitle.toLowerCase().includes(q) ||
+        (r.youtubeChannelHandle || '').toLowerCase().includes(q)
+    );
+  }
+  rows.sort((a, b) => new Date(b.markedAt).getTime() - new Date(a.markedAt).getTime());
+  return { records: rows };
+}
+
+export async function getAdminOverview(): Promise<AdminOverviewResponse> {
+  await requireAdminActor();
+  const [usersRes, streams, attRes] = await Promise.all([
+    getAdminUsers(),
+    listLivestreams(),
+    getAdminAttendance(),
+  ]);
+
+  const activeStream = streams.find((s) => s.status === 'live') || null;
+  let activeCodeMeta: AdminOverviewResponse['activeCodeMeta'] = null;
+  if (activeStream) {
+    try {
+      const codeSnap = await getDoc(doc(db, 'admin_codes', activeStream.videoId));
+      if (codeSnap.exists()) {
+        activeCodeMeta = {
+          codeHint: String(codeSnap.data().codeHint || '***'),
+          plaintextCode: String(codeSnap.data().code || ''),
+          expiresAt: null,
+          isActive: activeStream.attendanceOpen,
+        };
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  return {
+    stats: {
+      totalUsers: usersRes.users.length,
+      pendingUsers: usersRes.users.filter((u) => u.status === 'pending').length,
+      totalLivestreams: streams.length,
+      totalAttendance: attRes.records.length,
+      currentAttendanceCount: activeStream?.attendanceCount ?? 0,
+    },
+    activeStream,
+    activeCodeMeta,
+    recentRegistrations: usersRes.users.slice(0, 10),
+    recentLivestreams: streams.slice(0, 10),
+    recentAttendance: attRes.records.slice(0, 15),
+    integrations: {
+      youtubeConfigured: true,
+      discordConfigured: false,
+    },
+  };
+}
+
+export async function adminUpdateUser(
+  userId: string,
+  patch: {
+    fullName?: string;
+    rollNumber?: string;
+    registerNumber?: string;
+    status?: UserStatus;
+    role?: UserRole;
+  }
+): Promise<{ user: AppUser }> {
+  await requireAdminActor();
+  const userRef = doc(db, 'user_profiles', userId);
+  const publicRef = doc(db, 'public_profiles', userId);
+  const snap = await getDoc(userRef);
+  if (!snap.exists()) {
+    throw new Error('Member not found.');
+  }
+  const existing = snap.data();
+
+  // Enforce unique Roll No and Register No across members
+  const nextRoll = patch.rollNumber !== undefined ? patch.rollNumber.trim().toUpperCase().slice(0, 32) : undefined;
+  const nextReg =
+    patch.registerNumber !== undefined ? patch.registerNumber.trim().toUpperCase().slice(0, 32) : undefined;
+
+  if (nextRoll || nextReg) {
+    const allUsersSnap = await getDocs(collection(db, 'user_profiles'));
+    for (const d of allUsersSnap.docs) {
+      if (d.id === userId) continue;
+      const other = d.data();
+      if (nextRoll && other.rollNumber && String(other.rollNumber).toUpperCase() === nextRoll) {
+        throw new Error(`Roll No "${nextRoll}" is already assigned to another member.`);
+      }
+      if (nextReg && other.registerNumber && String(other.registerNumber).toUpperCase() === nextReg) {
+        throw new Error(`Register Number "${nextReg}" is already assigned to another member.`);
+      }
+    }
+  }
+
+  const profileUpdates: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  const publicUpdates: Record<string, unknown> = { updatedAt: serverTimestamp() };
+
+  if (patch.fullName !== undefined && patch.fullName.trim()) {
+    profileUpdates.fullName = patch.fullName.trim().slice(0, 120);
+    publicUpdates.fullName = patch.fullName.trim().slice(0, 120);
+  }
+  if (nextRoll !== undefined) profileUpdates.rollNumber = nextRoll;
+  if (nextReg !== undefined) profileUpdates.registerNumber = nextReg;
+  if (patch.status !== undefined) {
+    profileUpdates.status = patch.status;
+    publicUpdates.status = patch.status;
+  }
+  if (patch.role !== undefined) {
+    profileUpdates.role = patch.role;
+  }
+
+  const batch = writeBatch(db);
+  batch.update(userRef, profileUpdates);
+  const pubSnap = await getDoc(publicRef);
+  if (pubSnap.exists()) {
+    batch.update(publicRef, publicUpdates);
+  }
+
+  if (patch.role === 'admin') {
+    batch.set(doc(db, 'admins', userId), {
+      uid: userId,
+      email: String(existing.email || 'admin@sodacrafttamil.local').slice(0, 254),
+      grantedAt: serverTimestamp(),
+    });
+  } else if (patch.role === 'member') {
+    batch.delete(doc(db, 'admins', userId));
+  }
+
+  await batch.commit();
+  await writeAuditLog('UPDATE_USER', 'user', userId, `Updated member ${existing.fullName || userId}`);
+  const fresh = await getDoc(userRef);
+  return { user: mapUserDocToAppUser(userId, fresh.data() || existing) };
+}
+
+export async function adminApproveAllPending(): Promise<{ approvedCount: number }> {
+  await requireAdminActor();
+  const snap = await getDocs(collection(db, 'user_profiles'));
+  const pendingDocs = snap.docs.filter((d) => d.data().status === 'pending');
+  if (pendingDocs.length === 0) return { approvedCount: 0 };
+
+  const batch = writeBatch(db);
+  for (const d of pendingDocs) {
+    batch.update(doc(db, 'user_profiles', d.id), { status: 'approved', updatedAt: serverTimestamp() });
+    batch.update(doc(db, 'public_profiles', d.id), { status: 'approved', updatedAt: serverTimestamp() });
+  }
+  await batch.commit();
+  await writeAuditLog('APPROVE_ALL_PENDING', 'user', 'bulk', `Approved ${pendingDocs.length} pending member(s)`);
+  return { approvedCount: pendingDocs.length };
+}
+
+export async function adminDeleteUser(userId: string): Promise<{ ok: boolean }> {
+  const actor = await requireAdminActor();
+  if (actor.uid === userId) {
+    throw new Error('You cannot delete your own administrator account.');
+  }
+
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'user_profiles', userId));
+  batch.delete(doc(db, 'public_profiles', userId));
+  batch.delete(doc(db, 'admins', userId));
+
+  const [attSnap, badgeSnap] = await Promise.all([
+    getDocs(query(collection(db, 'attendance'), where('userId', '==', userId))),
+    getDocs(query(collection(db, 'user_badges'), where('userId', '==', userId))),
+  ]);
+  for (const d of attSnap.docs) {
+    batch.delete(d.ref);
+  }
+  for (const d of badgeSnap.docs) {
+    batch.delete(d.ref);
+  }
+  await batch.commit();
+  await writeAuditLog(
+    'DELETE_USER',
+    'user',
+    userId,
+    `Deleted member ${userId}, ${attSnap.size} attendance record(s), and ${badgeSnap.size} badge award(s)`
+  );
+  return { ok: true };
+}
+
+export async function adminStartYouTubeLivestream(input: {
+  youtubeUrl: string;
+  title: string;
+  customCode?: string;
+}): Promise<{ liveStream: LiveStream; code: string }> {
+  const actor = await requireAdminActor();
+  const videoId = extractYouTubeVideoId(input.youtubeUrl);
+  if (!videoId) {
+    throw new Error('Please paste a valid YouTube Livestream URL or 11-character Video ID.');
+  }
+  const title = clampString(input.title, 200) || 'SodaCraftTamil Live Stream';
+  const settings = await loadGeneralSettings();
+  const code = (input.customCode?.trim().toUpperCase() || generateRandomAttendanceCode()).slice(0, 64);
+  if (code.length < 3) {
+    throw new Error('Attendance code must be at least 3 characters.');
+  }
+  const codeHash = await sha256Hex(`${videoId}:${code}`);
+  const codeHint = buildCodeHint(code);
+  const nowIso = new Date().toISOString();
+
+  // End any currently active live streams first
+  const existingStreams = await listLivestreams();
+  const batch = writeBatch(db);
+  for (const s of existingStreams) {
+    if (s.status === 'live' && s.videoId !== videoId) {
+      batch.update(doc(db, 'livestreams', s.videoId), {
+        status: 'ended',
+        attendanceOpen: false,
+        endedAt: nowIso,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  const streamRef = doc(db, 'livestreams', videoId);
+  const existingTarget = await getDoc(streamRef);
+  const payload = {
+    videoId,
+    isPublic: true,
+    title,
+    thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+    channelId: settings.youtubeChannelId || '',
+    channelName: settings.youtubeChannelName || 'SodaCraftTamil',
+    channelLogo: settings.youtubeChannelLogo || DEFAULT_CHANNEL_LOGO,
+    youtubeUrl: `https://www.youtube.com/watch?v=${videoId}`,
+    startedAt: existingTarget.exists() ? toIsoString(existingTarget.data().startedAt, nowIso) : nowIso,
+    endedAt: '',
+    status: 'live' as const,
+    attendanceOpen: true,
+    attendanceCount: existingTarget.exists() ? Number(existingTarget.data().attendanceCount || 0) : 0,
+    codeHash,
+    codeHint,
+    pointsPerAttendance: settings.pointsPerAttendance,
+    createdAt: existingTarget.exists() ? existingTarget.data().createdAt : serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (existingTarget.exists()) {
+    batch.update(streamRef, payload);
+  } else {
+    batch.set(streamRef, payload);
+  }
+
+  batch.set(doc(db, 'admin_codes', videoId), {
+    videoId,
+    code,
+    codeHint,
+    createdBy: actor.email!.toLowerCase().slice(0, 254),
+    updatedAt: serverTimestamp(),
+  });
+
+  await batch.commit();
+  await writeAuditLog('START_LIVESTREAM', 'livestream', videoId, `Activated YouTube livestream "${title}"`);
+  return { liveStream: mapLivestreamDoc(videoId, payload), code };
+}
+
+export async function adminGenerateStreamCode(
+  videoId: string,
+  customCode?: string
+): Promise<{ code: string }> {
+  const actor = await requireAdminActor();
+  const streamRef = doc(db, 'livestreams', videoId);
+  const snap = await getDoc(streamRef);
+  if (!snap.exists()) {
+    throw new Error('Livestream not found.');
+  }
+  const code = (customCode?.trim().toUpperCase() || generateRandomAttendanceCode()).slice(0, 64);
+  if (code.length < 3) {
+    throw new Error('Attendance code must be at least 3 characters.');
+  }
+  const codeHash = await sha256Hex(`${videoId}:${code}`);
+  const codeHint = buildCodeHint(code);
+
+  const batch = writeBatch(db);
+  batch.update(streamRef, {
+    codeHash,
+    codeHint,
+    attendanceOpen: true,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'admin_codes', videoId), {
+    videoId,
+    code,
+    codeHint,
+    createdBy: actor.email!.toLowerCase().slice(0, 254),
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
+  await writeAuditLog('GENERATE_CODE', 'livestream', videoId, `Activated attendance code (${codeHint})`);
+  return { code };
+}
+
+export async function adminToggleStreamAttendance(videoId: string, open: boolean): Promise<{ ok: boolean }> {
+  await requireAdminActor();
+  await updateDoc(doc(db, 'livestreams', videoId), {
+    attendanceOpen: Boolean(open),
+    updatedAt: serverTimestamp(),
+  });
+  await writeAuditLog('TOGGLE_ATTENDANCE', 'livestream', videoId, open ? 'Opened attendance gate' : 'Closed attendance gate');
+  return { ok: true };
+}
+
+export async function adminEndLivestream(videoId: string): Promise<{ ok: boolean }> {
+  await requireAdminActor();
+  await updateDoc(doc(db, 'livestreams', videoId), {
+    status: 'ended',
+    attendanceOpen: false,
+    endedAt: new Date().toISOString(),
+    updatedAt: serverTimestamp(),
+  });
+  await writeAuditLog('END_LIVESTREAM', 'livestream', videoId, `Ended livestream ${videoId}`);
+  return { ok: true };
+}
+
+async function recalculateAffectedUserStats(userIds: Set<string>) {
+  if (userIds.size === 0) return;
+  const allAttSnap = await getDocs(collection(db, 'attendance'));
+  const byUser = new Map<string, { points: number; count: number; dates: string[] }>();
+
+  for (const d of allAttSnap.docs) {
+    const data = d.data();
+    const uid = String(data.userId || '');
+    if (!userIds.has(uid)) continue;
+    const prev = byUser.get(uid) || { points: 0, count: 0, dates: [] };
+    prev.points += typeof data.pointsAwarded === 'number' ? data.pointsAwarded : 10;
+    prev.count += 1;
+    prev.dates.push(toIsoString(data.markedAt));
+    byUser.set(uid, prev);
+  }
+
+  const batch = writeBatch(db);
+  for (const uid of userIds) {
+    const agg = byUser.get(uid) || { points: 0, count: 0, dates: [] };
+    const sortedDates = agg.dates.sort().slice(-50);
+    const uSnap = await getDoc(doc(db, 'user_profiles', uid));
+    if (uSnap.exists()) {
+      batch.update(doc(db, 'user_profiles', uid), {
+        points: agg.points,
+        streamsAttended: agg.count,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    const pSnap = await getDoc(doc(db, 'public_profiles', uid));
+    if (pSnap.exists()) {
+      batch.update(doc(db, 'public_profiles', uid), {
+        points: agg.points,
+        streamsAttended: agg.count,
+        recentAttendanceDates: sortedDates,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+  await batch.commit();
+}
+
+export async function adminDeleteLivestream(videoId: string): Promise<{ ok: boolean }> {
+  await requireAdminActor();
+  const attSnap = await getDocs(query(collection(db, 'attendance'), where('videoId', '==', videoId)));
+  const affectedUsers = new Set<string>();
+
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'livestreams', videoId));
+  batch.delete(doc(db, 'admin_codes', videoId));
+  for (const d of attSnap.docs) {
+    affectedUsers.add(String(d.data().userId || ''));
+    batch.delete(d.ref);
+  }
+  await batch.commit();
+  await recalculateAffectedUserStats(affectedUsers);
+  await writeAuditLog('DELETE_LIVESTREAM', 'livestream', videoId, `Deleted livestream ${videoId} and ${attSnap.size} attendance row(s)`);
+  return { ok: true };
+}
+
+export async function adminClearEndedLivestreams(): Promise<{ deletedCount: number }> {
+  await requireAdminActor();
+  const streams = await listLivestreams();
+  const ended = streams.filter((s) => s.status === 'ended');
+  for (const s of ended) {
+    await adminDeleteLivestream(s.videoId);
+  }
+  return { deletedCount: ended.length };
+}
+
+export async function adminManualAttendance(input: {
+  userId: string;
+  videoId: string;
+  reason?: string;
+}): Promise<{ ok: boolean }> {
+  await requireAdminActor();
+  const { userId, videoId, reason } = input;
+  if (!userId || !videoId) {
+    throw new Error('Select both a member and a livestream.');
+  }
+
+  const [userSnap, streamSnap, publicSnap] = await Promise.all([
+    getDoc(doc(db, 'user_profiles', userId)),
+    getDoc(doc(db, 'livestreams', videoId)),
+    getDoc(doc(db, 'public_profiles', userId)),
+  ]);
+  if (!userSnap.exists()) throw new Error('Selected member not found.');
+  if (!streamSnap.exists()) throw new Error('Selected livestream not found.');
+
+  const recordId = `${videoId}_${userId}`;
+  const attRef = doc(db, 'attendance', recordId);
+  if ((await getDoc(attRef)).exists()) {
+    throw new Error('This member is already marked present for that livestream.');
+  }
+
+  const streamData = streamSnap.data();
+  const userData = userSnap.data();
+  const pointsAwarded =
+    typeof streamData.pointsPerAttendance === 'number' && streamData.pointsPerAttendance >= 1
+      ? streamData.pointsPerAttendance
+      : 10;
+  const nowIso = new Date().toISOString();
+  const existingRecent: string[] = Array.isArray(publicSnap.data()?.recentAttendanceDates)
+    ? publicSnap.data()!.recentAttendanceDates
+    : [];
+
+  const batch = writeBatch(db);
+  batch.set(attRef, {
+    recordId,
+    userId,
+    videoId,
+    streamTitle: String(streamData.title || 'Livestream').slice(0, 200),
+    streamDate: toIsoString(streamData.startedAt, nowIso).slice(0, 64),
+    youtubeUrl: String(streamData.youtubeUrl || '').slice(0, 512),
+    thumbnailUrl: String(streamData.thumbnailUrl || '').slice(0, 1024),
+    pointsAwarded,
+    source: 'manual',
+    codeHash: '',
+    markedAt: nowIso,
+    createdAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'user_profiles', userId), {
+    points: Number(userData.points || 0) + pointsAwarded,
+    streamsAttended: Number(userData.streamsAttended || 0) + 1,
+    lastAttendedVideoId: videoId,
+    updatedAt: serverTimestamp(),
+  });
+  if (publicSnap.exists()) {
+    batch.update(doc(db, 'public_profiles', userId), {
+      points: Number(userData.points || 0) + pointsAwarded,
+      streamsAttended: Number(userData.streamsAttended || 0) + 1,
+      lastAttendedVideoId: videoId,
+      recentAttendanceDates: [...existingRecent, nowIso].slice(-50),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  batch.update(doc(db, 'livestreams', videoId), {
+    attendanceCount: Number(streamData.attendanceCount || 0) + 1,
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
+
+  await writeAuditLog(
+    'MANUAL_ATTENDANCE',
+    'attendance',
+    recordId,
+    `Marked ${userData.fullName || userId} present for "${streamData.title}"${reason ? ` (${reason})` : ''}`
+  );
+  return { ok: true };
+}
+
+export async function adminDeleteAttendanceRecord(recordId: string): Promise<{ ok: boolean }> {
+  await requireAdminActor();
+  const ref = doc(db, 'attendance', recordId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return { ok: true };
+  const data = snap.data();
+  const userId = String(data.userId || '');
+  const videoId = String(data.videoId || '');
+
+  await deleteDoc(ref);
+  await recalculateAffectedUserStats(new Set([userId]));
+
+  const streamRef = doc(db, 'livestreams', videoId);
+  const streamSnap = await getDoc(streamRef);
+  if (streamSnap.exists()) {
+    await updateDoc(streamRef, {
+      attendanceCount: Math.max(0, Number(streamSnap.data().attendanceCount || 0) - 1),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  await writeAuditLog('DELETE_ATTENDANCE', 'attendance', recordId, `Removed attendance record ${recordId}`);
+  return { ok: true };
+}
+
+export async function adminClearAttendance(videoId?: string): Promise<{ deletedCount: number }> {
+  await requireAdminActor();
+  const snap =
+    videoId && videoId !== 'all'
+      ? await getDocs(query(collection(db, 'attendance'), where('videoId', '==', videoId)))
+      : await getDocs(collection(db, 'attendance'));
+
+  if (snap.empty) return { deletedCount: 0 };
+  const affectedUsers = new Set<string>();
+  const affectedStreams = new Set<string>();
+
+  const batch = writeBatch(db);
+  for (const d of snap.docs) {
+    affectedUsers.add(String(d.data().userId || ''));
+    affectedStreams.add(String(d.data().videoId || ''));
+    batch.delete(d.ref);
+  }
+  await batch.commit();
+  await recalculateAffectedUserStats(affectedUsers);
+
+  for (const vid of affectedStreams) {
+    const remaining = await getDocs(query(collection(db, 'attendance'), where('videoId', '==', vid)));
+    const sRef = doc(db, 'livestreams', vid);
+    if ((await getDoc(sRef)).exists()) {
+      await updateDoc(sRef, { attendanceCount: remaining.size, updatedAt: serverTimestamp() });
+    }
+  }
+  await writeAuditLog('CLEAR_ATTENDANCE', 'attendance', videoId || 'all', `Cleared ${snap.size} attendance record(s)`);
+  return { deletedCount: snap.size };
+}
+
+export async function adminCreateNotice(input: {
+  title: string;
+  category: CommunityNotice['category'];
+  eventDate?: string;
+  body: string;
+  isPinned: boolean;
+}): Promise<{ ok: boolean }> {
+  await requireAdminActor();
+  const numericId = Date.now();
+  const noticeId = `notice_${numericId}`;
+  await setDoc(doc(db, 'community_notices', noticeId), {
+    noticeId,
+    numericId,
+    isPublished: true,
+    title: clampString(input.title, 120),
+    category: input.category,
+    body: clampString(input.body, 500),
+    eventDate: clampString(input.eventDate || '', 64),
+    isPinned: Boolean(input.isPinned),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await writeAuditLog('CREATE_NOTICE', 'notice', noticeId, `Published notice "${input.title}"`);
+  return { ok: true };
+}
+
+export async function adminUpdateNotice(numericId: number, patch: { isPinned: boolean }): Promise<{ ok: boolean }> {
+  await requireAdminActor();
+  await updateDoc(doc(db, 'community_notices', `notice_${numericId}`), {
+    isPinned: Boolean(patch.isPinned),
+    updatedAt: serverTimestamp(),
+  });
+  return { ok: true };
+}
+
+export async function adminDeleteNotice(numericId: number): Promise<{ ok: boolean }> {
+  await requireAdminActor();
+  await deleteDoc(doc(db, 'community_notices', `notice_${numericId}`));
+  await writeAuditLog('DELETE_NOTICE', 'notice', `notice_${numericId}`, 'Deleted community notice');
+  return { ok: true };
+}
+
+export async function adminClearNotices(): Promise<{ deletedCount: number }> {
+  await requireAdminActor();
+  const snap = await getDocs(collection(db, 'community_notices'));
+  const batch = writeBatch(db);
+  for (const d of snap.docs) batch.delete(d.ref);
+  await batch.commit();
+  return { deletedCount: snap.size };
+}
+
+export async function adminCreatePoll(input: { question: string; options: string[] }): Promise<{ ok: boolean }> {
+  await requireAdminActor();
+  const cleanOptions = input.options.map((o) => clampString(o, 100)).filter(Boolean).slice(0, 6);
+  if (cleanOptions.length < 2) {
+    throw new Error('Provide at least 2 poll options.');
+  }
+  const numericId = Date.now();
+  const pollId = `poll_${numericId}`;
+  await setDoc(doc(db, 'community_polls', pollId), {
+    pollId,
+    numericId,
+    isPublished: true,
+    question: clampString(input.question, 160),
+    options: cleanOptions,
+    optionCounts: cleanOptions.map(() => 0),
+    totalVotes: 0,
+    isOpen: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await writeAuditLog('CREATE_POLL', 'poll', pollId, `Published poll "${input.question}"`);
+  return { ok: true };
+}
+
+export async function adminUpdatePoll(numericId: number, patch: { isOpen: boolean }): Promise<{ ok: boolean }> {
+  await requireAdminActor();
+  await updateDoc(doc(db, 'community_polls', `poll_${numericId}`), {
+    isOpen: Boolean(patch.isOpen),
+    updatedAt: serverTimestamp(),
+  });
+  return { ok: true };
+}
+
+export async function adminDeletePoll(numericId: number): Promise<{ ok: boolean }> {
+  await requireAdminActor();
+  const pollId = `poll_${numericId}`;
+  const votesSnap = await getDocs(collection(db, 'community_polls', pollId, 'votes'));
+  const batch = writeBatch(db);
+  for (const v of votesSnap.docs) batch.delete(v.ref);
+  batch.delete(doc(db, 'community_polls', pollId));
+  await batch.commit();
+  await writeAuditLog('DELETE_POLL', 'poll', pollId, 'Deleted community poll');
+  return { ok: true };
+}
+
+export async function adminClearClosedPolls(): Promise<{ deletedCount: number }> {
+  await requireAdminActor();
+  const snap = await getDocs(collection(db, 'community_polls'));
+  const closed = snap.docs.filter((d) => !d.data().isOpen);
+  for (const d of closed) {
+    const numId = Number(d.data().numericId || 0);
+    if (numId) await adminDeletePoll(numId);
+  }
+  return { deletedCount: closed.length };
+}
+
+export async function adminListCustomBadgesAndAwards(): Promise<{
+  badges: CustomBadge[];
+  awards: UserBadgeAward[];
+}> {
+  await requireAdminActor();
+  const [badgesSnap, awardsSnap, usersSnap] = await Promise.all([
+    getDocs(collection(db, 'custom_badges')),
+    getDocs(collection(db, 'user_badges')),
+    getDocs(collection(db, 'user_profiles')),
+  ]);
+
+  const userMap = new Map<string, AppUser>();
+  for (const d of usersSnap.docs) {
+    userMap.set(d.id, mapUserDocToAppUser(d.id, d.data()));
+  }
+
+  const countByBadge = new Map<string, number>();
+  const awards: UserBadgeAward[] = awardsSnap.docs
+    .map((d) => {
+      const base = mapUserBadgeAwardDoc(d.id, d.data());
+      countByBadge.set(base.badgeId, (countByBadge.get(base.badgeId) || 0) + 1);
+      const u = userMap.get(base.userId);
+      return {
+        ...base,
+        userName: u?.youtubeChannelTitle || u?.fullName || 'Member',
+        userEmail: u?.email || '',
+        userRollNumber: u?.rollNumber || null,
+        userPhotoUrl: u?.youtubeChannelAvatar || u?.photoUrl || '',
+      };
+    })
+    .sort((a, b) => new Date(b.awardedAt).getTime() - new Date(a.awardedAt).getTime());
+
+  const badges: CustomBadge[] = badgesSnap.docs
+    .map((d) => mapCustomBadgeDoc(d.id, d.data(), countByBadge.get(d.id) || 0))
+    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+
+  return { badges, awards };
+}
+
+export async function adminCreateCustomBadge(input: {
+  title?: string;
+  description?: string;
+  tier?: BadgeTier;
+  icon?: CustomBadgeIcon;
+  imageUrl?: string;
+}): Promise<{ badge: CustomBadge }> {
+  const actor = await requireAdminActor();
+  const title = clampString(input.title, 60);
+  const description = clampString(input.description, 200);
+  if (!title || !description) {
+    throw new Error('Badge title and description are required.');
+  }
+
+  const badgeId = `badge_${Date.now()}`;
+  const tier = sanitizeBadgeTier(input.tier);
+  const icon = sanitizeBadgeIcon(input.icon);
+  const imageUrl = clampString(input.imageUrl || '', 160000);
+  const createdBy = clampString(actor.displayName || 'SodaCraftTamil Admin', 120) || 'SodaCraftTamil Admin';
+
+  const payload = {
+    badgeId,
+    isActive: true,
+    title,
+    description,
+    tier,
+    icon,
+    imageUrl,
+    createdBy,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'custom_badges', badgeId), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `custom_badges/${badgeId}`);
+  }
+  await writeAuditLog('CREATE_CUSTOM_BADGE', 'custom_badge', badgeId, `Created custom badge "${title}" (${tier})`);
+  return { badge: mapCustomBadgeDoc(badgeId, payload, 0) };
+}
+
+export async function adminUpdateCustomBadge(
+  badgeId: string,
+  patch: Partial<Pick<CustomBadge, 'title' | 'description' | 'tier' | 'icon' | 'imageUrl' | 'isActive'>>
+): Promise<{ ok: boolean }> {
+  await requireAdminActor();
+  const badgeRef = doc(db, 'custom_badges', badgeId);
+  const snap = await getDoc(badgeRef);
+  if (!snap.exists()) {
+    throw new Error('Custom badge not found.');
+  }
+  const existing = snap.data();
+
+  const nextTitle = patch.title !== undefined ? clampString(patch.title, 60) : String(existing.title || '');
+  const nextDesc =
+    patch.description !== undefined ? clampString(patch.description, 200) : String(existing.description || '');
+  if (!nextTitle || !nextDesc) {
+    throw new Error('Badge title and description cannot be empty.');
+  }
+  const nextTier = patch.tier !== undefined ? sanitizeBadgeTier(patch.tier) : sanitizeBadgeTier(existing.tier);
+  const nextIcon = patch.icon !== undefined ? sanitizeBadgeIcon(patch.icon) : sanitizeBadgeIcon(existing.icon);
+  const nextImageUrl =
+    patch.imageUrl !== undefined ? clampString(patch.imageUrl, 160000) : String(existing.imageUrl || '');
+  const nextActive = patch.isActive !== undefined ? Boolean(patch.isActive) : existing.isActive !== false;
+
+  const awardsSnap = await getDocs(query(collection(db, 'user_badges'), where('badgeId', '==', badgeId)));
+
+  const batch = writeBatch(db);
+  batch.update(badgeRef, {
+    title: nextTitle,
+    description: nextDesc,
+    tier: nextTier,
+    icon: nextIcon,
+    imageUrl: nextImageUrl,
+    isActive: nextActive,
+    updatedAt: serverTimestamp(),
+  });
+
+  // Keep denormalized badge display metadata synchronized across all awarded users
+  for (const awardDoc of awardsSnap.docs) {
+    batch.update(awardDoc.ref, {
+      badgeTitle: nextTitle,
+      badgeDescription: nextDesc,
+      badgeTier: nextTier,
+      badgeIcon: nextIcon,
+      badgeImageUrl: nextImageUrl,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `custom_badges/${badgeId}`);
+  }
+  await writeAuditLog('UPDATE_CUSTOM_BADGE', 'custom_badge', badgeId, `Updated custom badge "${nextTitle}"`);
+  return { ok: true };
+}
+
+export async function adminDeleteCustomBadge(badgeId: string): Promise<{ ok: boolean }> {
+  await requireAdminActor();
+  const awardsSnap = await getDocs(query(collection(db, 'user_badges'), where('badgeId', '==', badgeId)));
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'custom_badges', badgeId));
+  for (const awardDoc of awardsSnap.docs) {
+    batch.delete(awardDoc.ref);
+  }
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `custom_badges/${badgeId}`);
+  }
+  await writeAuditLog(
+    'DELETE_CUSTOM_BADGE',
+    'custom_badge',
+    badgeId,
+    `Deleted custom badge ${badgeId} and revoked ${awardsSnap.size} user award(s)`
+  );
+  return { ok: true };
+}
+
+export async function adminAwardCustomBadge(input: {
+  badgeId: string;
+  userId: string;
+  note?: string;
+}): Promise<{ award: UserBadgeAward }> {
+  const actor = await requireAdminActor();
+  const badgeId = clampString(input.badgeId, 128);
+  const userId = clampString(input.userId, 128);
+  if (!badgeId || !userId) {
+    throw new Error('Select both a custom badge and a member.');
+  }
+
+  const [badgeSnap, userSnap] = await Promise.all([
+    getDoc(doc(db, 'custom_badges', badgeId)),
+    getDoc(doc(db, 'user_profiles', userId)),
+  ]);
+  if (!badgeSnap.exists()) {
+    throw new Error('Selected custom badge does not exist.');
+  }
+  if (!userSnap.exists()) {
+    throw new Error('Selected member does not exist.');
+  }
+
+  const badgeData = badgeSnap.data();
+  const userData = userSnap.data();
+  const awardId = `${badgeId}_${userId}`;
+  const awardRef = doc(db, 'user_badges', awardId);
+  const existingAward = await getDoc(awardRef);
+  const note = clampString(input.note || '', 160);
+  const awardedBy = clampString(actor.displayName || 'SodaCraftTamil Admin', 120) || 'SodaCraftTamil Admin';
+
+  if (existingAward.exists()) {
+    try {
+      await updateDoc(awardRef, {
+        badgeTitle: clampString(badgeData.title, 60) || 'Custom Badge',
+        badgeDescription: clampString(badgeData.description, 200) || 'Awarded by Admin',
+        badgeTier: sanitizeBadgeTier(badgeData.tier),
+        badgeIcon: sanitizeBadgeIcon(badgeData.icon),
+        badgeImageUrl: clampString(badgeData.imageUrl || '', 160000),
+        note,
+        awardedBy,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `user_badges/${awardId}`);
+    }
+    await writeAuditLog(
+      'UPDATE_BADGE_AWARD',
+      'user_badge',
+      awardId,
+      `Updated custom badge "${badgeData.title}" for ${userData.fullName || userId}`
+    );
+    const fresh = await getDoc(awardRef);
+    return { award: mapUserBadgeAwardDoc(awardId, fresh.data() || {}) };
+  }
+
+  const payload = {
+    awardId,
+    badgeId,
+    userId,
+    isPublic: true,
+    badgeTitle: clampString(badgeData.title, 60) || 'Custom Badge',
+    badgeDescription: clampString(badgeData.description, 200) || 'Awarded by Admin',
+    badgeTier: sanitizeBadgeTier(badgeData.tier),
+    badgeIcon: sanitizeBadgeIcon(badgeData.icon),
+    badgeImageUrl: clampString(badgeData.imageUrl || '', 160000),
+    note,
+    awardedBy,
+    awardedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(awardRef, payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `user_badges/${awardId}`);
+  }
+  await writeAuditLog(
+    'AWARD_CUSTOM_BADGE',
+    'user_badge',
+    awardId,
+    `Awarded "${badgeData.title}" to ${userData.fullName || userId}${note ? ` (${note})` : ''}`
+  );
+  return { award: mapUserBadgeAwardDoc(awardId, payload) };
+}
+
+export async function adminRevokeCustomBadge(awardId: string): Promise<{ ok: boolean }> {
+  await requireAdminActor();
+  try {
+    await deleteDoc(doc(db, 'user_badges', awardId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `user_badges/${awardId}`);
+  }
+  await writeAuditLog('REVOKE_CUSTOM_BADGE', 'user_badge', awardId, `Revoked badge award ${awardId}`);
+  return { ok: true };
+}
+
+export async function adminGetAuditLogs(): Promise<{ logs: AuditLogEntry[] }> {
+  await requireAdminActor();
+  const snap = await getDocs(collection(db, 'audit_logs'));
+  const logs: AuditLogEntry[] = snap.docs
+    .map((d) => {
+      const data = d.data();
+      return {
+        id: typeof data.numericId === 'number' ? data.numericId : 1,
+        actorEmail: String(data.actorEmail || ''),
+        action: String(data.action || ''),
+        targetType: String(data.targetType || ''),
+        targetId: String(data.targetId || ''),
+        details: String(data.details || ''),
+        createdAt: toIsoString(data.createdAt),
+      };
+    })
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  return { logs };
+}
+
+export async function adminDeleteAuditLog(numericId: number): Promise<{ ok: boolean }> {
+  await requireAdminActor();
+  await deleteDoc(doc(db, 'audit_logs', `log_${numericId}`));
+  return { ok: true };
+}
+
+export async function adminClearAuditLogs(): Promise<{ ok: boolean }> {
+  await requireAdminActor();
+  const snap = await getDocs(collection(db, 'audit_logs'));
+  const batch = writeBatch(db);
+  for (const d of snap.docs) batch.delete(d.ref);
+  await batch.commit();
+  return { ok: true };
+}
+
+export async function adminGetSettings(): Promise<{ settings: Record<string, string> }> {
+  await requireAdminActor();
+  const s = await loadGeneralSettings();
+  return {
+    settings: {
+      youtube_channel_handle: s.youtubeChannelHandle,
+      youtube_channel_id: s.youtubeChannelId,
+      youtube_channel_name: s.youtubeChannelName,
+      youtube_channel_logo: s.youtubeChannelLogo,
+      points_per_attendance: String(s.pointsPerAttendance),
+      auto_approve_registrations: s.autoApproveRegistrations ? 'true' : 'false',
+    },
+  };
+}
+
+export async function adminSaveSettings(settings: Record<string, string>): Promise<{ ok: boolean }> {
+  await requireAdminActor();
+  const handle = clampString(settings.youtube_channel_handle || '@SodaCraftTamil', 80) || '@SodaCraftTamil';
+  const channelName = clampString(settings.youtube_channel_name || 'SodaCraftTamil', 120) || 'SodaCraftTamil';
+  const points = Math.max(1, Math.min(100, Math.round(Number(settings.points_per_attendance) || 10)));
+  const payload = {
+    youtubeChannelHandle: handle.startsWith('@') ? handle : `@${handle}`,
+    youtubeChannelId: clampString(settings.youtube_channel_id || '', 128),
+    youtubeChannelName: channelName,
+    youtubeChannelLogo: clampString(settings.youtube_channel_logo || DEFAULT_CHANNEL_LOGO, 1024),
+    pointsPerAttendance: points,
+    autoApproveRegistrations: settings.auto_approve_registrations !== 'false',
+    updatedAt: serverTimestamp(),
+  };
+  await setDoc(doc(db, 'app_settings', 'general'), payload);
+  await writeAuditLog('UPDATE_SETTINGS', 'settings', 'general', `Updated Firebase portal settings (${payload.youtubeChannelHandle})`);
+  return { ok: true };
+}
+
+/* ============================================================================
+ * CLIENT-SIDE CSV EXPORT & IMAGE COMPRESSION (100% Serverless Firebase)
+ * ========================================================================== */
+
+function escapeCsvCell(val: unknown): string {
+  const str = val === null || val === undefined ? '' : String(val);
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function triggerCsvDownload(headers: string[], rows: unknown[][], filename: string): void {
+  const lines = [headers.map(escapeCsvCell).join(','), ...rows.map((r) => r.map(escapeCsvCell).join(','))];
+  const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(objectUrl);
+}
+
+export async function compressLocalImageToDataUrl(
+  file: File,
+  maxDimension = 960,
+  maxBytes = 140_000
+): Promise<string> {
+  const allowedTypes = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
+  if (!allowedTypes.has(file.type.toLowerCase())) {
+    throw new Error('Please choose a PNG, JPG, WEBP, or GIF image file.');
+  }
+  if (file.size > 8 * 1024 * 1024) {
+    throw new Error('Image file must be 8 MB or smaller.');
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Unable to read image file.'));
+    };
+    reader.onerror = () => reject(new Error('Unable to read image file.'));
+    reader.readAsDataURL(file);
+  });
+
+  if (rawDataUrl.length <= maxBytes && file.type === 'image/gif') {
+    return rawDataUrl;
+  }
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Invalid image file.'));
+    el.src = rawDataUrl;
+  });
+
+  const scale = Math.min(1, maxDimension / Math.max(img.width || 1, img.height || 1));
+  let width = Math.max(1, Math.round(img.width * scale));
+  let height = Math.max(1, Math.round(img.height * scale));
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return rawDataUrl.slice(0, maxBytes);
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    canvas.width = width;
+    canvas.height = height;
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+
+    for (const quality of [0.82, 0.68, 0.55]) {
+      const candidate = canvas.toDataURL('image/webp', quality);
+      if (candidate.length <= maxBytes) return candidate;
+      const jpegCandidate = canvas.toDataURL('image/jpeg', quality);
+      if (jpegCandidate.length <= maxBytes) return jpegCandidate;
+    }
+
+    width = Math.max(200, Math.round(width * 0.72));
+    height = Math.max(200, Math.round(height * 0.72));
+  }
+
+  const finalOut = canvas.toDataURL('image/jpeg', 0.5);
+  if (finalOut.length > maxBytes) {
+    throw new Error('Image is still too large after compression. Please pick a smaller image.');
+  }
+  return finalOut;
+}

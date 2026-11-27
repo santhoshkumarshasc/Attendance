@@ -2,48 +2,862 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated Google user profile record mirrored in Firestore with strict owner/admin PII isolation.",
+      "description": "Private authenticated member record in Firestore with PII isolated to owner or verified administrator.",
       "type": "object",
       "properties": {
         "uid": {
           "type": "string",
-          "description": "Firebase Auth / Google User ID.",
+          "description": "Firebase Auth User ID.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "fullName": {
           "type": "string",
-          "description": "Display name populated from Google.",
+          "description": "Member display name.",
           "minLength": 1,
           "maxLength": 120
         },
         "email": {
           "type": "string",
           "format": "email",
-          "description": "Verified Gmail address.",
+          "description": "Verified Gmail address (private PII).",
           "minLength": 3,
           "maxLength": 254
         },
         "photoUrl": {
           "type": "string",
-          "description": "Profile picture URL from Google.",
+          "description": "Profile avatar URL or compressed data URI.",
+          "maxLength": 160000
+        },
+        "rollNumber": {
+          "type": "string",
+          "description": "Auto-generated unique Roll Number (e.g. SCT-001), editable only by admin.",
+          "maxLength": 32
+        },
+        "registerNumber": {
+          "type": "string",
+          "description": "Auto-generated unique Register Number (e.g. REG-2026-001), editable only by admin.",
+          "maxLength": 32
+        },
+        "status": {
+          "type": "string",
+          "enum": ["approved", "pending", "rejected", "suspended"]
+        },
+        "role": {
+          "type": "string",
+          "enum": ["member", "admin"]
+        },
+        "points": {
+          "type": "number",
+          "description": "Total verified attendance points."
+        },
+        "streamsAttended": {
+          "type": "number",
+          "description": "Total verified livestreams attended."
+        },
+        "lastAttendedVideoId": {
+          "type": "string",
+          "description": "Video ID of the most recently verified attendance check-in.",
+          "maxLength": 128
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "gamingHandle": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "favoriteGame": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "squadTag": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "discordTag": {
+          "type": "string",
+          "description": "Private Discord tag (never exposed publicly).",
+          "maxLength": 64
+        },
+        "cardTheme": {
+          "type": "string",
+          "enum": ["white", "black", "red"]
+        },
+        "accentColor": {
+          "type": "string",
+          "enum": ["red", "gold", "emerald", "cyan", "violet"]
+        },
+        "avatarFrame": {
+          "type": "string",
+          "enum": ["none", "accent", "gold", "glow"]
+        },
+        "showHandlePublic": {
+          "type": "boolean"
+        },
+        "showGamePublic": {
+          "type": "boolean"
+        },
+        "youtubeChannelId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "youtubeChannelTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "youtubeChannelHandle": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "youtubeChannelAvatar": {
+          "type": "string",
           "maxLength": 1024
+        },
+        "youtubeChannelUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "youtubeSubscriberCount": {
+          "type": "number"
+        },
+        "registeredAt": {
+          "type": "string",
+          "maxLength": 64
         },
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when profile was created.",
           "maxLength": 64
         },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when profile was last updated.",
           "maxLength": 64
         }
       },
-      "required": ["uid", "fullName", "email", "createdAt", "updatedAt"]
+      "required": [
+        "uid",
+        "fullName",
+        "email",
+        "status",
+        "role",
+        "points",
+        "streamsAttended",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Public non-PII member card used for Leaderboard and Community Squad Roster.",
+      "type": "object",
+      "properties": {
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 160000
+        },
+        "gamingHandle": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "favoriteGame": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "squadTag": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "cardTheme": {
+          "type": "string",
+          "enum": ["white", "black", "red"]
+        },
+        "accentColor": {
+          "type": "string",
+          "enum": ["red", "gold", "emerald", "cyan", "violet"]
+        },
+        "avatarFrame": {
+          "type": "string",
+          "enum": ["none", "accent", "gold", "glow"]
+        },
+        "youtubeChannelId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "youtubeChannelTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "youtubeChannelHandle": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "youtubeChannelAvatar": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "youtubeChannelUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "youtubeSubscriberCount": {
+          "type": "number"
+        },
+        "points": {
+          "type": "number"
+        },
+        "streamsAttended": {
+          "type": "number"
+        },
+        "lastAttendedVideoId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "recentAttendanceDates": {
+          "type": "array",
+          "description": "Bounded list (max 50) of ISO timestamps for Weekly/Monthly leaderboard calculations."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["approved", "pending", "rejected", "suspended"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "memberId",
+        "isPublic",
+        "fullName",
+        "points",
+        "streamsAttended",
+        "recentAttendanceDates",
+        "status",
+        "updatedAt"
+      ]
+    },
+    "SequenceCounter": {
+      "title": "SequenceCounter",
+      "description": "Atomic sequential counter for assigning unique Roll Numbers and Register Numbers.",
+      "type": "object",
+      "properties": {
+        "nextSequence": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": ["nextSequence", "updatedAt"]
+    },
+    "Livestream": {
+      "title": "Livestream",
+      "description": "Tracked YouTube livestream session with hashed attendance code verification.",
+      "type": "object",
+      "properties": {
+        "videoId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "channelId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "channelName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "channelLogo": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "youtubeUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "startedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "endedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["live", "ended"]
+        },
+        "attendanceOpen": {
+          "type": "boolean"
+        },
+        "attendanceCount": {
+          "type": "number"
+        },
+        "codeHash": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "codeHint": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "pointsPerAttendance": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "videoId",
+        "isPublic",
+        "title",
+        "channelName",
+        "youtubeUrl",
+        "startedAt",
+        "status",
+        "attendanceOpen",
+        "attendanceCount",
+        "codeHash",
+        "codeHint",
+        "pointsPerAttendance",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminStreamCode": {
+      "title": "AdminStreamCode",
+      "description": "Admin-only plaintext attendance code store for active livestreams.",
+      "type": "object",
+      "properties": {
+        "videoId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "codeHint": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": ["videoId", "code", "codeHint", "createdBy", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Verified attendance check-in keyed by {videoId}_{userId}.",
+      "type": "object",
+      "properties": {
+        "recordId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "videoId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "streamTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "streamDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "youtubeUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "pointsAwarded": {
+          "type": "number"
+        },
+        "source": {
+          "type": "string",
+          "enum": ["code", "manual"]
+        },
+        "codeHash": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "markedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "recordId",
+        "userId",
+        "videoId",
+        "streamTitle",
+        "streamDate",
+        "pointsAwarded",
+        "source",
+        "codeHash",
+        "markedAt",
+        "createdAt"
+      ]
+    },
+    "CommunityNotice": {
+      "title": "CommunityNotice",
+      "description": "Admin-published announcement or schedule item for Community Hub.",
+      "type": "object",
+      "properties": {
+        "noticeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "numericId": {
+          "type": "number"
+        },
+        "isPublished": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Event", "Schedule", "Giveaway", "Update"]
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "eventDate": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "isPinned": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "noticeId",
+        "numericId",
+        "isPublished",
+        "title",
+        "category",
+        "body",
+        "isPinned",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CommunityPoll": {
+      "title": "CommunityPoll",
+      "description": "Community poll with bounded options and vote counters.",
+      "type": "object",
+      "properties": {
+        "pollId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "numericId": {
+          "type": "number"
+        },
+        "isPublished": {
+          "type": "boolean"
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "options": {
+          "type": "array",
+          "description": "2 to 6 poll option labels."
+        },
+        "optionCounts": {
+          "type": "array",
+          "description": "Matching vote counts per option."
+        },
+        "totalVotes": {
+          "type": "number"
+        },
+        "isOpen": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "pollId",
+        "numericId",
+        "isPublished",
+        "question",
+        "options",
+        "optionCounts",
+        "totalVotes",
+        "isOpen",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PollVote": {
+      "title": "PollVote",
+      "description": "Single member vote inside a community poll subcollection.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "optionIndex": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": ["userId", "optionIndex", "updatedAt"]
+    },
+    "CustomBadge": {
+      "title": "CustomBadge",
+      "description": "Admin-defined custom badge that administrators can award to community members.",
+      "type": "object",
+      "properties": {
+        "badgeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["bronze", "silver", "gold", "crimson", "emerald"]
+        },
+        "icon": {
+          "type": "string",
+          "enum": ["crown", "trophy", "flame", "award", "zap", "shield", "star", "heart", "gem", "sparkles"]
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 160000
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Public admin display name (no personal email PII).",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "badgeId",
+        "isActive",
+        "title",
+        "description",
+        "tier",
+        "icon",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserBadgeAward": {
+      "title": "UserBadgeAward",
+      "description": "Custom badge awarded by an administrator to a specific member, keyed by {badgeId}_{userId}.",
+      "type": "object",
+      "properties": {
+        "awardId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "badgeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "badgeTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "badgeDescription": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "badgeTier": {
+          "type": "string",
+          "enum": ["bronze", "silver", "gold", "crimson", "emerald"]
+        },
+        "badgeIcon": {
+          "type": "string",
+          "enum": ["crown", "trophy", "flame", "award", "zap", "shield", "star", "heart", "gem", "sparkles"]
+        },
+        "badgeImageUrl": {
+          "type": "string",
+          "maxLength": 160000
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "awardedBy": {
+          "type": "string",
+          "description": "Public admin display name who awarded the badge (no personal email PII).",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "awardedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "awardId",
+        "badgeId",
+        "userId",
+        "isPublic",
+        "badgeTitle",
+        "badgeDescription",
+        "badgeTier",
+        "badgeIcon",
+        "awardedBy",
+        "awardedAt",
+        "updatedAt"
+      ]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Public portal configuration managed by administrators.",
+      "type": "object",
+      "properties": {
+        "youtubeChannelHandle": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "youtubeChannelId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "youtubeChannelName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "youtubeChannelLogo": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "pointsPerAttendance": {
+          "type": "number"
+        },
+        "autoApproveRegistrations": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "youtubeChannelHandle",
+        "youtubeChannelName",
+        "pointsPerAttendance",
+        "autoApproveRegistrations",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Admin-only audit log entry.",
+      "type": "object",
+      "properties": {
+        "logId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "numericId": {
+          "type": "number"
+        },
+        "actorEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "targetType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "targetId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": ["logId", "numericId", "actorEmail", "action", "targetType", "targetId", "details", "createdAt"]
     },
     "AdminRecord": {
       "title": "AdminRecord",
@@ -85,11 +899,59 @@
   "firestore": {
     "/user_profiles/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private user profile documents restricted to owner or verified administrator."
+      "description": "Private user profiles with PII isolated to owner or verified administrator."
+    },
+    "/public_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Non-PII public member cards powering Leaderboard and Community Squad Roster."
+    },
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/SequenceCounter" },
+      "description": "Atomic member sequence counter for unique Roll Numbers and Register Numbers."
+    },
+    "/livestreams/{videoId}": {
+      "schema": { "$ref": "#/entities/Livestream" },
+      "description": "Public YouTube livestream metadata with SHA-256 hashed attendance codes."
+    },
+    "/admin_codes/{videoId}": {
+      "schema": { "$ref": "#/entities/AdminStreamCode" },
+      "description": "Admin-only plaintext attendance code store."
+    },
+    "/attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Verified attendance check-in records keyed by {videoId}_{userId}."
+    },
+    "/community_notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/CommunityNotice" },
+      "description": "Admin-published community notices and livestream schedules."
+    },
+    "/community_polls/{pollId}": {
+      "schema": { "$ref": "#/entities/CommunityPoll" },
+      "description": "Community polls with bounded options and atomic vote tallies."
+    },
+    "/community_polls/{pollId}/votes/{userId}": {
+      "schema": { "$ref": "#/entities/PollVote" },
+      "description": "Individual member votes enforcing one vote per user per poll."
+    },
+    "/custom_badges/{badgeId}": {
+      "schema": { "$ref": "#/entities/CustomBadge" },
+      "description": "Admin-defined custom badges with tier, icon, or custom uploaded badge artwork."
+    },
+    "/user_badges/{awardId}": {
+      "schema": { "$ref": "#/entities/UserBadgeAward" },
+      "description": "Admin-awarded custom badges granted to specific users, keyed by {badgeId}_{userId}."
+    },
+    "/app_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Public portal display settings managed by administrators."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Admin-only administrative audit log entries."
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
-      "description": "Administrator access control list managed strictly by existing administrators."
+      "description": "Administrator access control list."
     },
     "/test/{docId}": {
       "schema": { "$ref": "#/entities/ConnectionCheck" },

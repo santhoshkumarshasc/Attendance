@@ -3,7 +3,7 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Global Safety Net: Deny all reads and writes by default
+    // Pillar 0: Global Safety Net — Deny all reads and writes by default
     match /{document=**} {
       allow read, write: if false;
     }
@@ -48,17 +48,332 @@ service cloud.firestore {
       );
     }
 
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    function isOptionalNonNegNum(data, key) {
+      return !(key in data) || ((data[key] is int || data[key] is float) && data[key] >= 0);
+    }
+
     // Validation Blueprint: UserProfile
     function isValidUserProfile(data, userId) {
-      return data.keys().hasAll(['uid', 'fullName', 'email', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'fullName', 'email', 'photoUrl', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll([
+          'uid', 'fullName', 'email', 'status', 'role', 'points', 'streamsAttended', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'fullName', 'email', 'photoUrl', 'rollNumber', 'registerNumber',
+          'status', 'role', 'points', 'streamsAttended', 'lastAttendedVideoId',
+          'bio', 'gamingHandle', 'favoriteGame', 'squadTag', 'discordTag',
+          'cardTheme', 'accentColor', 'avatarFrame', 'showHandlePublic', 'showGamePublic',
+          'youtubeChannelId', 'youtubeChannelTitle', 'youtubeChannelHandle',
+          'youtubeChannelAvatar', 'youtubeChannelUrl', 'youtubeSubscriberCount',
+          'registeredAt', 'createdAt', 'updatedAt'
+        ])
         && isValidId(data.uid)
         && data.uid == userId
         && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
-        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 1024))
+        && isOptionalString(data, 'photoUrl', 160000)
+        && isOptionalString(data, 'rollNumber', 32)
+        && isOptionalString(data, 'registerNumber', 32)
+        && data.status is string && data.status in ['approved', 'pending', 'rejected', 'suspended']
+        && data.role is string && data.role in ['member', 'admin']
+        && data.points is int && data.points >= 0 && data.points <= 10000000
+        && data.streamsAttended is int && data.streamsAttended >= 0 && data.streamsAttended <= 100000
+        && isOptionalString(data, 'lastAttendedVideoId', 128)
+        && isOptionalString(data, 'bio', 300)
+        && isOptionalString(data, 'gamingHandle', 64)
+        && isOptionalString(data, 'favoriteGame', 80)
+        && isOptionalString(data, 'squadTag', 32)
+        && isOptionalString(data, 'discordTag', 64)
+        && (!('cardTheme' in data) || (data.cardTheme is string && data.cardTheme in ['white', 'black', 'red']))
+        && (!('accentColor' in data) || (data.accentColor is string && data.accentColor in ['red', 'gold', 'emerald', 'cyan', 'violet']))
+        && (!('avatarFrame' in data) || (data.avatarFrame is string && data.avatarFrame in ['none', 'accent', 'gold', 'glow']))
+        && isOptionalBool(data, 'showHandlePublic')
+        && isOptionalBool(data, 'showGamePublic')
+        && isOptionalString(data, 'youtubeChannelId', 128)
+        && isOptionalString(data, 'youtubeChannelTitle', 120)
+        && isOptionalString(data, 'youtubeChannelHandle', 80)
+        && isOptionalString(data, 'youtubeChannelAvatar', 1024)
+        && isOptionalString(data, 'youtubeChannelUrl', 512)
+        && isOptionalNonNegNum(data, 'youtubeSubscriberCount')
+        && isOptionalString(data, 'registeredAt', 64)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: PublicProfile (ZERO PII)
+    function isValidPublicProfile(data, userId) {
+      return data.keys().hasAll([
+          'memberId', 'isPublic', 'fullName', 'points', 'streamsAttended',
+          'recentAttendanceDates', 'status', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'memberId', 'isPublic', 'fullName', 'photoUrl', 'gamingHandle', 'favoriteGame',
+          'squadTag', 'bio', 'cardTheme', 'accentColor', 'avatarFrame',
+          'youtubeChannelId', 'youtubeChannelTitle', 'youtubeChannelHandle',
+          'youtubeChannelAvatar', 'youtubeChannelUrl', 'youtubeSubscriberCount',
+          'points', 'streamsAttended', 'lastAttendedVideoId', 'recentAttendanceDates',
+          'status', 'updatedAt'
+        ])
+        && isValidId(data.memberId)
+        && data.memberId == userId
+        && data.isPublic is bool && data.isPublic == true
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && isOptionalString(data, 'photoUrl', 160000)
+        && isOptionalString(data, 'gamingHandle', 64)
+        && isOptionalString(data, 'favoriteGame', 80)
+        && isOptionalString(data, 'squadTag', 32)
+        && isOptionalString(data, 'bio', 300)
+        && (!('cardTheme' in data) || (data.cardTheme is string && data.cardTheme in ['white', 'black', 'red']))
+        && (!('accentColor' in data) || (data.accentColor is string && data.accentColor in ['red', 'gold', 'emerald', 'cyan', 'violet']))
+        && (!('avatarFrame' in data) || (data.avatarFrame is string && data.avatarFrame in ['none', 'accent', 'gold', 'glow']))
+        && isOptionalString(data, 'youtubeChannelId', 128)
+        && isOptionalString(data, 'youtubeChannelTitle', 120)
+        && isOptionalString(data, 'youtubeChannelHandle', 80)
+        && isOptionalString(data, 'youtubeChannelAvatar', 1024)
+        && isOptionalString(data, 'youtubeChannelUrl', 512)
+        && isOptionalNonNegNum(data, 'youtubeSubscriberCount')
+        && data.points is int && data.points >= 0 && data.points <= 10000000
+        && data.streamsAttended is int && data.streamsAttended >= 0 && data.streamsAttended <= 100000
+        && isOptionalString(data, 'lastAttendedVideoId', 128)
+        && data.recentAttendanceDates is list
+        && data.recentAttendanceDates.size() <= 50
+        && (data.recentAttendanceDates.size() == 0 || (data.recentAttendanceDates[0] is string && data.recentAttendanceDates[0].size() <= 64))
+        && data.status is string && data.status in ['approved', 'pending', 'rejected', 'suspended']
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: SequenceCounter
+    function isValidCounter(data) {
+      return data.keys().hasAll(['nextSequence', 'updatedAt'])
+        && data.keys().hasOnly(['nextSequence', 'updatedAt'])
+        && data.nextSequence is int && data.nextSequence >= 1 && data.nextSequence <= 10000000
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Livestream
+    function isValidLivestream(data, videoId) {
+      return data.keys().hasAll([
+          'videoId', 'isPublic', 'title', 'channelName', 'youtubeUrl', 'startedAt',
+          'status', 'attendanceOpen', 'attendanceCount', 'codeHash', 'codeHint',
+          'pointsPerAttendance', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'videoId', 'isPublic', 'title', 'thumbnailUrl', 'channelId', 'channelName',
+          'channelLogo', 'youtubeUrl', 'startedAt', 'endedAt', 'status',
+          'attendanceOpen', 'attendanceCount', 'codeHash', 'codeHint',
+          'pointsPerAttendance', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.videoId)
+        && data.videoId == videoId
+        && data.isPublic is bool && data.isPublic == true
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && isOptionalString(data, 'thumbnailUrl', 1024)
+        && isOptionalString(data, 'channelId', 128)
+        && data.channelName is string && data.channelName.size() >= 1 && data.channelName.size() <= 120
+        && isOptionalString(data, 'channelLogo', 1024)
+        && data.youtubeUrl is string && data.youtubeUrl.size() >= 1 && data.youtubeUrl.size() <= 512
+        && data.startedAt is string && data.startedAt.size() >= 1 && data.startedAt.size() <= 64
+        && isOptionalString(data, 'endedAt', 64)
+        && data.status is string && data.status in ['live', 'ended']
+        && data.attendanceOpen is bool
+        && data.attendanceCount is int && data.attendanceCount >= 0 && data.attendanceCount <= 1000000
+        && data.codeHash is string && data.codeHash.size() <= 128
+        && data.codeHint is string && data.codeHint.size() <= 32
+        && data.pointsPerAttendance is int && data.pointsPerAttendance >= 1 && data.pointsPerAttendance <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: AdminStreamCode
+    function isValidAdminStreamCode(data, videoId) {
+      return data.keys().hasAll(['videoId', 'code', 'codeHint', 'createdBy', 'updatedAt'])
+        && data.keys().hasOnly(['videoId', 'code', 'codeHint', 'createdBy', 'updatedAt'])
+        && isValidId(data.videoId)
+        && data.videoId == videoId
+        && data.code is string && data.code.size() >= 3 && data.code.size() <= 64
+        && data.codeHint is string && data.codeHint.size() <= 32
+        && data.createdBy is string && data.createdBy.size() >= 3 && data.createdBy.size() <= 254
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: AttendanceRecord
+    function isValidAttendanceRecord(data, recordId) {
+      return data.keys().hasAll([
+          'recordId', 'userId', 'videoId', 'streamTitle', 'streamDate',
+          'pointsAwarded', 'source', 'codeHash', 'markedAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'recordId', 'userId', 'videoId', 'streamTitle', 'streamDate',
+          'youtubeUrl', 'thumbnailUrl', 'pointsAwarded', 'source', 'codeHash',
+          'markedAt', 'createdAt'
+        ])
+        && isValidId(data.recordId)
+        && data.recordId == recordId
+        && isValidId(data.userId)
+        && isValidId(data.videoId)
+        && data.streamTitle is string && data.streamTitle.size() >= 1 && data.streamTitle.size() <= 200
+        && data.streamDate is string && data.streamDate.size() >= 1 && data.streamDate.size() <= 64
+        && isOptionalString(data, 'youtubeUrl', 512)
+        && isOptionalString(data, 'thumbnailUrl', 1024)
+        && data.pointsAwarded is int && data.pointsAwarded >= 1 && data.pointsAwarded <= 100
+        && data.source is string && data.source in ['code', 'manual']
+        && data.codeHash is string && data.codeHash.size() <= 128
+        && data.markedAt is string && data.markedAt.size() >= 1 && data.markedAt.size() <= 64
+        && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: CommunityNotice
+    function isValidCommunityNotice(data, noticeId) {
+      return data.keys().hasAll([
+          'noticeId', 'numericId', 'isPublished', 'title', 'category', 'body',
+          'isPinned', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'noticeId', 'numericId', 'isPublished', 'title', 'category', 'body',
+          'eventDate', 'isPinned', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.noticeId)
+        && data.noticeId == noticeId
+        && data.numericId is int && data.numericId >= 1
+        && data.isPublished is bool
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.category is string && data.category in ['Event', 'Schedule', 'Giveaway', 'Update']
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 500
+        && isOptionalString(data, 'eventDate', 64)
+        && data.isPinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: CommunityPoll
+    function isValidCommunityPoll(data, pollId) {
+      return data.keys().hasAll([
+          'pollId', 'numericId', 'isPublished', 'question', 'options',
+          'optionCounts', 'totalVotes', 'isOpen', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'pollId', 'numericId', 'isPublished', 'question', 'options',
+          'optionCounts', 'totalVotes', 'isOpen', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.pollId)
+        && data.pollId == pollId
+        && data.numericId is int && data.numericId >= 1
+        && data.isPublished is bool
+        && data.question is string && data.question.size() >= 1 && data.question.size() <= 160
+        && data.options is list && data.options.size() >= 2 && data.options.size() <= 6
+        && data.options[0] is string && data.options[0].size() >= 1 && data.options[0].size() <= 100
+        && data.optionCounts is list && data.optionCounts.size() == data.options.size()
+        && data.optionCounts[0] is int && data.optionCounts[0] >= 0
+        && data.totalVotes is int && data.totalVotes >= 0 && data.totalVotes <= 1000000
+        && data.isOpen is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: PollVote
+    function isValidPollVote(data, userId) {
+      return data.keys().hasAll(['userId', 'optionIndex', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'optionIndex', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.optionIndex is int && data.optionIndex >= 0 && data.optionIndex < 6
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: CustomBadge (Admin-defined badge catalog, ZERO PII)
+    function isValidCustomBadge(data, badgeId) {
+      return data.keys().hasAll([
+          'badgeId', 'isActive', 'title', 'description', 'tier', 'icon',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'badgeId', 'isActive', 'title', 'description', 'tier', 'icon',
+          'imageUrl', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.badgeId)
+        && data.badgeId == badgeId
+        && data.isActive is bool
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 60
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 200
+        && data.tier is string && data.tier in ['bronze', 'silver', 'gold', 'crimson', 'emerald']
+        && data.icon is string && data.icon in ['crown', 'trophy', 'flame', 'award', 'zap', 'shield', 'star', 'heart', 'gem', 'sparkles']
+        && isOptionalString(data, 'imageUrl', 160000)
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: UserBadgeAward (Admin-granted custom badge per user, ZERO PII)
+    function isValidUserBadgeAward(data, awardId) {
+      return data.keys().hasAll([
+          'awardId', 'badgeId', 'userId', 'isPublic', 'badgeTitle', 'badgeDescription',
+          'badgeTier', 'badgeIcon', 'awardedBy', 'awardedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'awardId', 'badgeId', 'userId', 'isPublic', 'badgeTitle', 'badgeDescription',
+          'badgeTier', 'badgeIcon', 'badgeImageUrl', 'note', 'awardedBy', 'awardedAt', 'updatedAt'
+        ])
+        && isValidId(data.awardId)
+        && isValidId(data.badgeId)
+        && isValidId(data.userId)
+        && data.awardId == awardId
+        && data.awardId == data.badgeId + '_' + data.userId
+        && data.isPublic is bool && data.isPublic == true
+        && data.badgeTitle is string && data.badgeTitle.size() >= 1 && data.badgeTitle.size() <= 60
+        && data.badgeDescription is string && data.badgeDescription.size() >= 1 && data.badgeDescription.size() <= 200
+        && data.badgeTier is string && data.badgeTier in ['bronze', 'silver', 'gold', 'crimson', 'emerald']
+        && data.badgeIcon is string && data.badgeIcon in ['crown', 'trophy', 'flame', 'award', 'zap', 'shield', 'star', 'heart', 'gem', 'sparkles']
+        && isOptionalString(data, 'badgeImageUrl', 160000)
+        && isOptionalString(data, 'note', 160)
+        && data.awardedBy is string && data.awardedBy.size() >= 1 && data.awardedBy.size() <= 120
+        && data.awardedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: AppSettings
+    function isValidAppSettings(data) {
+      return data.keys().hasAll([
+          'youtubeChannelHandle', 'youtubeChannelName', 'pointsPerAttendance',
+          'autoApproveRegistrations', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'youtubeChannelHandle', 'youtubeChannelId', 'youtubeChannelName',
+          'youtubeChannelLogo', 'pointsPerAttendance', 'autoApproveRegistrations',
+          'updatedAt'
+        ])
+        && data.youtubeChannelHandle is string && data.youtubeChannelHandle.size() >= 1 && data.youtubeChannelHandle.size() <= 80
+        && isOptionalString(data, 'youtubeChannelId', 128)
+        && data.youtubeChannelName is string && data.youtubeChannelName.size() >= 1 && data.youtubeChannelName.size() <= 120
+        && isOptionalString(data, 'youtubeChannelLogo', 1024)
+        && data.pointsPerAttendance is int && data.pointsPerAttendance >= 1 && data.pointsPerAttendance <= 100
+        && data.autoApproveRegistrations is bool
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: AuditLog
+    function isValidAuditLog(data, logId) {
+      return data.keys().hasAll([
+          'logId', 'numericId', 'actorEmail', 'action', 'targetType', 'targetId', 'details', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'logId', 'numericId', 'actorEmail', 'action', 'targetType', 'targetId', 'details', 'createdAt'
+        ])
+        && isValidId(data.logId)
+        && data.logId == logId
+        && data.numericId is int && data.numericId >= 1
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 254
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 64
+        && data.targetId is string && data.targetId.size() <= 128
+        && data.details is string && data.details.size() <= 500
+        && data.createdAt is timestamp;
     }
 
     // Validation Blueprint: AdminRecord
@@ -71,36 +386,350 @@ service cloud.firestore {
         && data.grantedAt is timestamp;
     }
 
-    // Private User Profiles (PII isolated to owner or admin)
+    // 1. Private User Profiles (PII strictly isolated to owner or admin)
     match /user_profiles/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(userId)
-        && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(userId)
+            && incoming().email == request.auth.token.email
+            && incoming().role == 'member'
+            && incoming().status in ['approved', 'pending']
+            && incoming().points == 0
+            && incoming().streamsAttended == 0
+          )
+        );
       allow update: if isValidId(userId)
         && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
         && (
-          (
+          // Tier 1: Admin full update
+          isAdmin()
+          // Tier 2A: Owner Profile & YouTube Customization (cannot change role, status, rollNumber, registerNumber, points, streamsAttended)
+          || (
             isOwner(userId)
-            && incoming().uid == existing().uid
-            && incoming().createdAt == existing().createdAt
-            && incoming().updatedAt == request.time
-            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'photoUrl', 'updatedAt'])
-          ) || (
-            isAdmin()
-            && incoming().uid == existing().uid
-            && incoming().createdAt == existing().createdAt
-            && incoming().updatedAt == request.time
-            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'photoUrl', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'photoUrl', 'bio', 'gamingHandle', 'favoriteGame', 'squadTag', 'discordTag',
+              'cardTheme', 'accentColor', 'avatarFrame', 'showHandlePublic', 'showGamePublic',
+              'youtubeChannelId', 'youtubeChannelTitle', 'youtubeChannelHandle',
+              'youtubeChannelAvatar', 'youtubeChannelUrl', 'youtubeSubscriberCount', 'updatedAt'
+            ])
+          )
+          // Tier 2B: Owner Atomic Attendance Check-In Points Sync (replay-proof)
+          || (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'points', 'streamsAttended', 'lastAttendedVideoId', 'updatedAt'
+            ])
+            && isValidId(incoming().lastAttendedVideoId)
+            && incoming().streamsAttended == existing().streamsAttended + 1
+            && !exists(/databases/$(database)/documents/attendance/$(incoming().lastAttendedVideoId + '_' + userId))
+            && existsAfter(/databases/$(database)/documents/attendance/$(incoming().lastAttendedVideoId + '_' + userId))
+            && incoming().points == existing().points + getAfter(/databases/$(database)/documents/attendance/$(incoming().lastAttendedVideoId + '_' + userId)).data.pointsAwarded
+          )
+          // Tier 2C: One-time upgrade for legacy minimal user_profiles docs missing full schema fields
+          || (
+            isOwner(userId)
+            && !('status' in existing())
+            && incoming().email == existing().email
+            && incoming().role == 'member'
+            && incoming().status in ['approved', 'pending']
+            && incoming().points == 0
+            && incoming().streamsAttended == 0
           )
         );
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // Admin Access Control List
+    // 2. Public Profiles (ZERO PII — Powers Leaderboard & Squad Roster)
+    match /public_profiles/{userId} {
+      allow get: if isValidId(userId) && (existing().isPublic == true || isOwner(userId) || isAdmin());
+      allow list: if resource.data.isPublic == true || isAdmin();
+      allow create: if isValidId(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(userId)
+            && incoming().points == 0
+            && incoming().streamsAttended == 0
+            && incoming().recentAttendanceDates.size() == 0
+            && incoming().status in ['approved', 'pending']
+          )
+        );
+      allow update: if isValidId(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().memberId == existing().memberId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          // Owner Profile & YouTube Customization Sync
+          || (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'photoUrl', 'bio', 'gamingHandle', 'favoriteGame', 'squadTag',
+              'cardTheme', 'accentColor', 'avatarFrame',
+              'youtubeChannelId', 'youtubeChannelTitle', 'youtubeChannelHandle',
+              'youtubeChannelAvatar', 'youtubeChannelUrl', 'youtubeSubscriberCount', 'updatedAt'
+            ])
+          )
+          // Owner Atomic Attendance Check-In Sync (replay-proof)
+          || (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'points', 'streamsAttended', 'lastAttendedVideoId', 'recentAttendanceDates', 'updatedAt'
+            ])
+            && isValidId(incoming().lastAttendedVideoId)
+            && incoming().streamsAttended == existing().streamsAttended + 1
+            && !exists(/databases/$(database)/documents/attendance/$(incoming().lastAttendedVideoId + '_' + userId))
+            && existsAfter(/databases/$(database)/documents/attendance/$(incoming().lastAttendedVideoId + '_' + userId))
+            && incoming().points == existing().points + getAfter(/databases/$(database)/documents/attendance/$(incoming().lastAttendedVideoId + '_' + userId)).data.pointsAwarded
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 3. Atomic Sequence Counter (for unique auto-generated Roll & Register numbers)
+    match /counters/{counterId} {
+      allow get: if isValidId(counterId) && counterId == 'member_sequence' && isVerifiedUser();
+      allow list: if false;
+      allow create: if isValidId(counterId)
+        && counterId == 'member_sequence'
+        && isVerifiedUser()
+        && isValidCounter(incoming())
+        && incoming().nextSequence == 1
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(counterId)
+        && counterId == 'member_sequence'
+        && isVerifiedUser()
+        && isValidCounter(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['nextSequence', 'updatedAt'])
+            && incoming().nextSequence == existing().nextSequence + 1
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 4. Livestreams (Public read, Admin full control, Verified member atomic counter increment on check-in)
+    match /livestreams/{videoId} {
+      allow get: if isValidId(videoId) && (existing().isPublic == true || isAdmin());
+      allow list: if resource.data.isPublic == true || isAdmin();
+      allow create: if isValidId(videoId)
+        && isAdmin()
+        && isValidLivestream(incoming(), videoId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(videoId)
+        && isValidLivestream(incoming(), videoId)
+        && incoming().videoId == existing().videoId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isVerifiedUser()
+            && existing().status == 'live'
+            && existing().attendanceOpen == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['attendanceCount', 'updatedAt'])
+            && incoming().attendanceCount == existing().attendanceCount + 1
+            && !exists(/databases/$(database)/documents/attendance/$(videoId + '_' + request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/attendance/$(videoId + '_' + request.auth.uid))
+          )
+        );
+      allow delete: if isValidId(videoId) && isAdmin();
+    }
+
+    // 5. Admin-Only Plaintext Stream Codes
+    match /admin_codes/{videoId} {
+      allow get: if isValidId(videoId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(videoId)
+        && isAdmin()
+        && isValidAdminStreamCode(incoming(), videoId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(videoId)
+        && isAdmin()
+        && isValidAdminStreamCode(incoming(), videoId)
+        && incoming().videoId == existing().videoId
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(videoId) && isAdmin();
+    }
+
+    // 6. Attendance Records (Cryptographically verified against live stream codeHash)
+    match /attendance/{recordId} {
+      allow get: if isValidId(recordId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(recordId)
+        && isValidAttendanceRecord(incoming(), recordId)
+        && incoming().createdAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(incoming().userId)
+            && recordId == incoming().videoId + '_' + request.auth.uid
+            && incoming().source == 'code'
+            && exists(/databases/$(database)/documents/livestreams/$(incoming().videoId))
+            && get(/databases/$(database)/documents/livestreams/$(incoming().videoId)).data.status == 'live'
+            && get(/databases/$(database)/documents/livestreams/$(incoming().videoId)).data.attendanceOpen == true
+            && get(/databases/$(database)/documents/livestreams/$(incoming().videoId)).data.codeHash != ''
+            && incoming().codeHash == get(/databases/$(database)/documents/livestreams/$(incoming().videoId)).data.codeHash
+            && incoming().pointsAwarded == get(/databases/$(database)/documents/livestreams/$(incoming().videoId)).data.pointsPerAttendance
+          )
+        );
+      allow update: if false;
+      allow delete: if isValidId(recordId) && isAdmin();
+    }
+
+    // 7. Community Notices
+    match /community_notices/{noticeId} {
+      allow get: if isValidId(noticeId) && (existing().isPublished == true || isAdmin());
+      allow list: if resource.data.isPublished == true || isAdmin();
+      allow create: if isValidId(noticeId)
+        && isAdmin()
+        && isValidCommunityNotice(incoming(), noticeId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(noticeId)
+        && isAdmin()
+        && isValidCommunityNotice(incoming(), noticeId)
+        && incoming().noticeId == existing().noticeId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(noticeId) && isAdmin();
+    }
+
+    // 8. Community Polls & Subcollection Votes
+    match /community_polls/{pollId} {
+      allow get: if isValidId(pollId) && (existing().isPublished == true || isAdmin());
+      allow list: if resource.data.isPublished == true || isAdmin();
+      allow create: if isValidId(pollId)
+        && isAdmin()
+        && isValidCommunityPoll(incoming(), pollId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(pollId)
+        && isValidCommunityPoll(incoming(), pollId)
+        && incoming().pollId == existing().pollId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isVerifiedUser()
+            && existing().isOpen == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['optionCounts', 'totalVotes', 'updatedAt'])
+            && incoming().totalVotes >= existing().totalVotes
+            && incoming().totalVotes <= existing().totalVotes + 1
+            && existsAfter(/databases/$(database)/documents/community_polls/$(pollId)/votes/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/community_polls/$(pollId)/votes/$(request.auth.uid)).data.updatedAt == request.time
+          )
+        );
+      allow delete: if isValidId(pollId) && isAdmin();
+
+      match /votes/{userId} {
+        allow get: if isValidId(pollId) && isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(pollId) && isAdmin();
+        allow create: if isValidId(pollId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isValidPollVote(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/community_polls/$(pollId))
+          && get(/databases/$(database)/documents/community_polls/$(pollId)).data.isOpen == true
+          && incoming().optionIndex < get(/databases/$(database)/documents/community_polls/$(pollId)).data.options.size();
+        allow update: if isValidId(pollId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isValidPollVote(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['optionIndex', 'updatedAt'])
+          && exists(/databases/$(database)/documents/community_polls/$(pollId))
+          && get(/databases/$(database)/documents/community_polls/$(pollId)).data.isOpen == true
+          && incoming().optionIndex < get(/databases/$(database)/documents/community_polls/$(pollId)).data.options.size();
+        allow delete: if isValidId(pollId) && isValidId(userId) && isAdmin();
+      }
+    }
+
+    // 9A. Custom Badges Catalog (Admin authored, public read for active badges)
+    match /custom_badges/{badgeId} {
+      allow get: if isValidId(badgeId) && (existing().isActive == true || isAdmin());
+      allow list: if resource.data.isActive == true || isAdmin();
+      allow create: if isValidId(badgeId)
+        && isValidCustomBadge(incoming(), badgeId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidId(badgeId)
+        && isValidCustomBadge(incoming(), badgeId)
+        && incoming().badgeId == existing().badgeId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isValidId(badgeId) && isAdmin();
+    }
+
+    // 9B. User Badge Awards (Strictly Admin awarded/revoked; public display on Leaderboard/Roster/Dashboard)
+    match /user_badges/{awardId} {
+      allow get: if isValidId(awardId) && (existing().isPublic == true || isOwner(existing().userId) || isAdmin());
+      allow list: if resource.data.isPublic == true || isAdmin() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(awardId)
+        && isValidUserBadgeAward(incoming(), awardId)
+        && incoming().awardedAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && exists(/databases/$(database)/documents/custom_badges/$(incoming().badgeId))
+        && exists(/databases/$(database)/documents/user_profiles/$(incoming().userId));
+      allow update: if isValidId(awardId)
+        && isValidUserBadgeAward(incoming(), awardId)
+        && incoming().awardId == existing().awardId
+        && incoming().badgeId == existing().badgeId
+        && incoming().userId == existing().userId
+        && incoming().awardedAt == existing().awardedAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isValidId(awardId) && isAdmin();
+    }
+
+    // 10. App Settings (Public display config, Admin write)
+    match /app_settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'general';
+      allow list: if false;
+      allow create: if isValidId(settingId)
+        && settingId == 'general'
+        && isAdmin()
+        && isValidAppSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId)
+        && settingId == 'general'
+        && isAdmin()
+        && isValidAppSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 11. Admin Audit Logs (Strictly Admin Only)
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isAdmin()
+        && isValidAuditLog(incoming(), logId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    // 12. Admin Access Control List
     match /admins/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -117,7 +746,7 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // Read-only startup connectivity check
+    // 13. Read-only startup connectivity probe
     match /test/{docId} {
       allow get: if isValidId(docId) && docId == 'connection';
       allow list, write: if false;

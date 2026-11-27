@@ -47,10 +47,10 @@ export function AboutView({ liveStatus, onNavigate }: AboutViewProps) {
             <div className="p-5 rounded-2xl bg-[#FDF4F4] border border-[#7C1826]/15 space-y-2">
               <Radio className="w-5 h-5 text-[#7C1826]" />
               <h2 className="font-display font-bold text-base uppercase text-[#6E1420]">
-                Live &amp; Upcoming Sync
+                Live Stream Sync
               </h2>
               <p className="text-xs text-[#2B0B10]/80 leading-relaxed">
-                Automatically fetches active and upcoming {channelHandle} livestreams plus channel profile logo and name from YouTube.
+                Displays active {channelHandle} YouTube livestreams in real time straight from Firebase Firestore.
               </p>
             </div>
 
@@ -60,17 +60,17 @@ export function AboutView({ liveStatus, onNavigate }: AboutViewProps) {
                 Verified Live Code
               </h2>
               <p className="text-xs text-[#2B0B10]/80 leading-relaxed">
-                Attendance codes are salted and hashed on the server, remain valid until the livestream ends, and allow one entry per stream.
+                Attendance codes are SHA-256 hashed and verified directly in Firebase Security Rules, allowing one verified check-in per stream.
               </p>
             </div>
 
             <div className="p-5 rounded-2xl bg-[#FDF4F4] border border-[#7C1826]/15 space-y-2">
               <Users className="w-5 h-5 text-[#7C1826]" />
               <h2 className="font-display font-bold text-base uppercase text-[#6E1420]">
-                Discord DM Code Delivery
+                100% Firebase Powered
               </h2>
               <p className="text-xs text-[#2B0B10]/80 leading-relaxed">
-                Automatically sends the live attendance code directly to the admin via Discord DM as soon as the stream goes live.
+                Member profiles, auto-assigned Roll &amp; Register numbers, badges, custom pages, and leaderboards all persist securely in Firebase.
               </p>
             </div>
           </div>

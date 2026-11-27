@@ -92,6 +92,17 @@ export interface RankTierInfo {
 }
 
 export type BadgeTier = 'bronze' | 'silver' | 'gold' | 'crimson' | 'emerald';
+export type CustomBadgeIcon =
+  | 'crown'
+  | 'trophy'
+  | 'flame'
+  | 'award'
+  | 'zap'
+  | 'shield'
+  | 'star'
+  | 'heart'
+  | 'gem'
+  | 'sparkles';
 
 export interface AchievementBadge {
   id: string;
@@ -101,6 +112,38 @@ export interface AchievementBadge {
   icon: string;
   description: string;
   unlocked: boolean;
+}
+
+export interface CustomBadge {
+  id: string;
+  title: string;
+  description: string;
+  tier: BadgeTier;
+  icon: CustomBadgeIcon;
+  imageUrl: string;
+  isActive: boolean;
+  awardCount: number;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UserBadgeAward {
+  id: string;
+  badgeId: string;
+  userId: string;
+  userName?: string;
+  userEmail?: string;
+  userRollNumber?: string | null;
+  userPhotoUrl?: string;
+  badgeTitle: string;
+  badgeDescription: string;
+  badgeTier: BadgeTier;
+  badgeIcon: CustomBadgeIcon;
+  badgeImageUrl: string;
+  note: string;
+  awardedBy: string;
+  awardedAt: string;
 }
 
 export interface LeaderboardEntry {
@@ -124,11 +167,12 @@ export interface LeaderboardEntry {
   youtubeSubscriberCount?: number;
   streamsAttended: number;
   points: number;
+  customBadges?: UserBadgeAward[];
 }
 
 export interface AttendanceRecord {
   serialNumber?: number;
-  id: number;
+  id: string;
   videoId: string;
   title: string;
   streamDate: string;
@@ -150,6 +194,7 @@ export interface DashboardResponse {
   };
   rankTier: RankTierInfo;
   achievements: AchievementBadge[];
+  customBadges: UserBadgeAward[];
   alreadyMarkedCurrent: boolean;
   recentActivity: AttendanceRecord[];
 }
@@ -200,6 +245,7 @@ export interface PublicRosterMember {
   points: number;
   streamsAttended: number;
   rankTier: string;
+  customBadges?: UserBadgeAward[];
 }
 
 export interface CommunityHubResponse {
@@ -219,6 +265,7 @@ export interface AdminOverviewResponse {
   activeStream: LiveStream | null;
   activeCodeMeta: {
     codeHint: string;
+    plaintextCode?: string;
     expiresAt: string | null;
     isActive: boolean;
   } | null;
@@ -232,7 +279,7 @@ export interface AdminOverviewResponse {
 }
 
 export interface AdminAttendanceRow {
-  id: number;
+  id: string;
   userId: string;
   videoId: string;
   fullName: string;
@@ -258,26 +305,6 @@ export interface AuditLogEntry {
   createdAt: string;
 }
 
-export interface CustomPage {
-  id: number;
-  slug: string;
-  title: string;
-  subtitle: string;
-  navLabel: string;
-  category: string;
-  coverImageUrl: string;
-  content: string;
-  galleryImages: string[];
-  ctaLabel: string;
-  ctaUrl: string;
-  isPublished: boolean;
-  showInNav: boolean;
-  sortOrder: number;
-  createdBy: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
 export type AppPage =
   | 'home'
   | 'live'
@@ -286,5 +313,4 @@ export type AppPage =
   | 'about'
   | 'dashboard'
   | 'history'
-  | 'admin'
-  | 'custom-page';
+  | 'admin';

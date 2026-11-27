@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, LogOut, Menu, ShieldCheck, SlidersHorizontal, User as UserIcon, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import type { AppPage, CustomPage, LiveStatusResponse } from '../types/app';
+import type { AppPage, LiveStatusResponse } from '../types/app';
 
 const LOGO_URL = '/assets/aistudio/image_59f0ecd8.png';
 
@@ -10,9 +10,6 @@ interface NavbarProps {
   onNavigate: (page: AppPage) => void;
   onOpenCustomizeProfile?: () => void;
   liveStatus: LiveStatusResponse | null;
-  customPages?: CustomPage[];
-  activeCustomPageSlug?: string | null;
-  onSelectCustomPage?: (slug: string) => void;
 }
 
 export function Navbar({
@@ -20,33 +17,31 @@ export function Navbar({
   onNavigate,
   onOpenCustomizeProfile,
   liveStatus,
-  customPages = [],
-  activeCustomPageSlug = null,
-  onSelectCustomPage,
 }: NavbarProps) {
-  const { user, signInWithGoogle, logout, authBusy } = useAuth();
+  const { user, loading, signInWithGoogle, logout, authBusy } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
-  const [pagesMenuOpen, setPagesMenuOpen] = useState(false);
+  const headerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (headerRef.current && !headerRef.current.contains(event.target as Node)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
 
   const isLive = Boolean(liveStatus?.liveStream && liveStatus.liveStream.status === 'live');
   const attendanceOpen = Boolean(liveStatus?.liveStream?.attendanceOpen);
   const channelLogo = liveStatus?.channelInfo.channelLogo || LOGO_URL;
   const channelName = liveStatus?.channelInfo.channelName || 'SodaCraftTamil';
-  const navCustomPages = customPages.filter((p) => p.isPublished && p.showInNav);
 
   const handleNav = (page: AppPage) => {
     onNavigate(page);
     setMobileMenuOpen(false);
     setProfileMenuOpen(false);
-    setPagesMenuOpen(false);
-  };
-
-  const handleCustomPageClick = (slug: string) => {
-    setMobileMenuOpen(false);
-    setProfileMenuOpen(false);
-    setPagesMenuOpen(false);
-    onSelectCustomPage?.(slug);
   };
 
   const handleCustomize = () => {
@@ -68,7 +63,7 @@ export function Navbar({
   ];
 
   return (
-    <header className="sticky top-0 z-40 crimson-bar text-white shadow-md border-b border-white/15">
+    <header ref={headerRef} className="sticky top-0 z-40 crimson-bar text-white shadow-md border-b border-white/15">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
         {/* Zone 1: Brand Wordmark & Synced YouTube Channel Logo */}
         <button
@@ -105,52 +100,6 @@ export function Navbar({
               </button>
             );
           })}
-
-          {navCustomPages.length > 0 && (
-            <div className="relative">
-              <button
-                type="button"
-                data-active={currentPage === 'custom-page'}
-                onClick={() => {
-                  setPagesMenuOpen((v) => !v);
-                  setProfileMenuOpen(false);
-                }}
-                className={`nav-link-smooth inline-flex items-center gap-1 text-xs tracking-wide transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  currentPage === 'custom-page'
-                    ? 'font-bold text-white'
-                    : 'font-medium text-white/80 hover:text-white'
-                }`}
-              >
-                <span>Pages</span>
-                <ChevronDown className="w-3.5 h-3.5" />
-              </button>
-
-              {pagesMenuOpen && (
-                <div className="absolute left-0 top-9 w-56 bg-[#FFFDFD] text-[#2B0B10] border border-[#7C1826]/20 shadow-2xl py-2 z-50 rounded-2xl">
-                  {navCustomPages.map((pg) => {
-                    const isSelected = currentPage === 'custom-page' && activeCustomPageSlug === pg.slug;
-                    return (
-                      <button
-                        key={pg.id}
-                        type="button"
-                        onClick={() => handleCustomPageClick(pg.slug)}
-                        className={`w-full px-4 py-2 text-left text-xs flex flex-col gap-0.5 cursor-pointer transition-colors ${
-                          isSelected
-                            ? 'bg-[#FDF4F4] font-bold text-[#7C1826]'
-                            : 'font-semibold text-[#2B0B10] hover:bg-[#FDF4F4]'
-                        }`}
-                      >
-                        <span className="truncate">{pg.navLabel || pg.title}</span>
-                        <span className="text-[10px] font-medium uppercase tracking-wider text-[#6E1420]/65">
-                          {pg.category}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
         </nav>
 
         {/* Zone 3: Live Indicator & Primary Action / User Profile */}
@@ -166,14 +115,17 @@ export function Navbar({
             </button>
           )}
 
-          {!user ? (
+          {loading ? (
+            <span className="h-9 w-28 rounded-xl bg-white/15 animate-pulse hidden sm:inline-block" aria-hidden="true" />
+          ) : !user ? (
             <button
               type="button"
               disabled={authBusy}
               onClick={() => void signInWithGoogle()}
-              className="btn-smooth hidden sm:inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-[#6E1420] text-xs font-bold uppercase tracking-wide hover:bg-[#FFF5F5] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="btn-smooth inline-flex items-center gap-2 px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-xl bg-white text-[#6E1420] text-xs font-bold uppercase tracking-wide hover:bg-[#FFF5F5] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <span>{authBusy ? 'Connecting YouTube...' : 'Sign in with YouTube'}</span>
+              <span className="sm:hidden">{authBusy ? 'Signing in...' : 'Sign In'}</span>
+              <span className="hidden sm:inline">{authBusy ? 'Signing in...' : 'Sign in with YouTube'}</span>
             </button>
           ) : (
             <div className="hidden sm:flex items-center gap-2.5 relative">
@@ -316,28 +268,6 @@ export function Navbar({
               {item.label}
             </button>
           ))}
-
-          {navCustomPages.length > 0 && (
-            <div className="pt-2 border-t border-white/15 space-y-1.5">
-              <p className="px-3 text-[10px] font-bold uppercase tracking-widest text-[#FFB3BD]">
-                Custom Pages
-              </p>
-              {navCustomPages.map((pg) => (
-                <button
-                  key={pg.id}
-                  type="button"
-                  onClick={() => handleCustomPageClick(pg.slug)}
-                  className={`w-full text-left px-3 py-2 rounded-xl text-sm font-semibold cursor-pointer ${
-                    currentPage === 'custom-page' && activeCustomPageSlug === pg.slug
-                      ? 'bg-white text-[#6E1420]'
-                      : 'text-white/90 hover:bg-white/10'
-                  }`}
-                >
-                  {pg.navLabel || pg.title}
-                </button>
-              ))}
-            </div>
-          )}
 
           {user ? (
             <>

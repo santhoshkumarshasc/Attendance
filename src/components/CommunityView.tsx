@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
+import { CustomBadgeEmblem, PublicCustomBadgesRow } from './AchievementBadgeEmblem';
 import type {
   AppPage,
   CommunityHubResponse,
@@ -433,6 +434,10 @@ export function CommunityView({ onNavigate }: CommunityViewProps) {
                   <p className="text-xs text-[#2B0B10]/80 line-clamp-2 leading-relaxed">{member.bio}</p>
                 )}
 
+                {member.customBadges && member.customBadges.length > 0 && (
+                  <PublicCustomBadgesRow customBadges={member.customBadges} maxVisible={2} />
+                )}
+
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#7C1826]/10 text-[11px] text-[#6E1420]/80">
                   <span className="truncate">
                     {[member.squadTag, member.favoriteGame, member.rankTier].filter(Boolean).join(' · ')}
@@ -532,6 +537,36 @@ export function CommunityView({ onNavigate }: CommunityViewProps) {
                 </p>
               </div>
             </div>
+
+            {selectedMember.customBadges && selectedMember.customBadges.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-current/15">
+                <p className="text-[10px] font-bold uppercase tracking-widest opacity-80">
+                  Admin Awarded Badges ({selectedMember.customBadges.length})
+                </p>
+                <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                  {selectedMember.customBadges.map((award) => (
+                    <div
+                      key={award.id}
+                      className="rounded-xl bg-black/10 border border-current/15 p-2 flex items-center gap-2.5"
+                    >
+                      <CustomBadgeEmblem
+                        title={award.badgeTitle}
+                        tier={award.badgeTier}
+                        icon={award.badgeIcon}
+                        imageUrl={award.badgeImageUrl}
+                        size="sm"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-extrabold uppercase truncate">{award.badgeTitle}</p>
+                        <p className="text-[11px] opacity-80 truncate">
+                          {award.note || award.badgeDescription}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {(selectedMember.squadTag || selectedMember.favoriteGame || selectedMember.youtubeChannelUrl) && (
               <div className="flex flex-wrap items-center justify-between gap-3 text-xs pt-2 border-t border-current/15 opacity-90">

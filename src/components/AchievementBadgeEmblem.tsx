@@ -3,16 +3,19 @@ import {
   Award,
   Crown,
   Flame,
+  Gem,
+  Heart,
   Lock,
   Palette,
   Radio,
   ShieldCheck,
   Sparkles,
+  Star,
   Trophy,
   Youtube,
   Zap,
 } from 'lucide-react';
-import type { AchievementBadge, BadgeTier } from '../types/app';
+import type { AchievementBadge, BadgeTier, UserBadgeAward } from '../types/app';
 
 const TIER_STYLES: Record<
   BadgeTier,
@@ -55,24 +58,38 @@ const TIER_STYLES: Record<
   },
 };
 
-function renderBadgeIcon(icon: string, className: string) {
+export function renderBadgeIcon(icon: string, className: string) {
   switch (icon) {
     case 'first-stream':
       return <Radio className={className} />;
     case 'regular':
+    case 'award':
       return <Award className={className} />;
     case 'veteran':
+    case 'trophy':
       return <Trophy className={className} />;
     case 'streak-3':
+    case 'flame':
       return <Flame className={className} />;
     case 'streak-7':
+    case 'crown':
       return <Crown className={className} />;
     case 'centurion':
+    case 'zap':
       return <Zap className={className} />;
     case 'youtube':
       return <Youtube className={className} />;
     case 'styled':
       return <Palette className={className} />;
+    case 'star':
+      return <Star className={className} />;
+    case 'heart':
+      return <Heart className={className} />;
+    case 'gem':
+      return <Gem className={className} />;
+    case 'sparkles':
+      return <Sparkles className={className} />;
+    case 'shield':
     default:
       return <ShieldCheck className={className} />;
   }
@@ -110,20 +127,96 @@ export function AchievementBadgeEmblem({
   );
 }
 
+export function CustomBadgeEmblem({
+  title,
+  tier,
+  icon,
+  imageUrl,
+  size = 'md',
+}: {
+  title: string;
+  tier: BadgeTier;
+  icon: string;
+  imageUrl?: string;
+  size?: 'xs' | 'sm' | 'md' | 'lg';
+}) {
+  const tierStyle = TIER_STYLES[tier || 'crimson'];
+  const dims =
+    size === 'xs'
+      ? 'w-6 h-6 rounded-lg'
+      : size === 'sm'
+      ? 'w-8 h-8 rounded-xl'
+      : size === 'lg'
+      ? 'w-14 h-14 rounded-2xl'
+      : 'w-11 h-11 rounded-2xl';
+  const iconDims =
+    size === 'xs' ? 'w-3.5 h-3.5' : size === 'sm' ? 'w-4 h-4' : size === 'lg' ? 'w-7 h-7' : 'w-5 h-5';
+
+  if (imageUrl) {
+    return (
+      <div
+        title={`${title} · ${tier.toUpperCase()} Admin Badge`}
+        className={`${dims} ${tierStyle.ring} overflow-hidden shrink-0 bg-[#2B080D]`}
+      >
+        <img
+          src={imageUrl}
+          alt={title}
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover"
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      title={`${title} · ${tier.toUpperCase()} Admin Badge`}
+      className={`${dims} ${tierStyle.badgeBg} ${tierStyle.ring} flex items-center justify-center shrink-0 relative`}
+    >
+      {renderBadgeIcon(icon, iconDims)}
+    </div>
+  );
+}
+
 export function getBadgeTierCardStyle(tier: BadgeTier) {
   return TIER_STYLES[tier] || TIER_STYLES.crimson;
 }
 
-export function EarnedBadgesStrip({ badges }: { badges: AchievementBadge[] }) {
+export function EarnedBadgesStrip({
+  badges,
+  customBadges = [],
+}: {
+  badges: AchievementBadge[];
+  customBadges?: UserBadgeAward[];
+}) {
   const unlocked = badges.filter((b) => b.unlocked);
-  if (unlocked.length === 0) return null;
+  const totalCount = unlocked.length + customBadges.length;
+  if (totalCount === 0) return null;
 
   return (
     <div className="flex flex-wrap items-center gap-2 pt-1">
       <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider opacity-80 mr-1">
         <Sparkles className="w-3 h-3" />
-        <span>Badges ({unlocked.length})</span>
+        <span>Badges ({totalCount})</span>
       </span>
+      {customBadges.map((award) => (
+        <div
+          key={award.id}
+          title={`${award.badgeTitle} (Admin Award)${award.note ? ` — ${award.note}` : `: ${award.badgeDescription}`}`}
+          className="inline-flex items-center gap-1.5 pr-2.5 pl-1 py-1 rounded-xl bg-amber-400/20 border border-amber-400/45"
+        >
+          <CustomBadgeEmblem
+            title={award.badgeTitle}
+            tier={award.badgeTier}
+            icon={award.badgeIcon}
+            imageUrl={award.badgeImageUrl}
+            size="sm"
+          />
+          <span className="text-[11px] font-extrabold tracking-tight whitespace-nowrap">
+            {award.badgeTitle}
+          </span>
+        </div>
+      ))}
       {unlocked.map((badge) => (
         <div
           key={badge.id}
@@ -136,6 +229,44 @@ export function EarnedBadgesStrip({ badges }: { badges: AchievementBadge[] }) {
           </span>
         </div>
       ))}
+    </div>
+  );
+}
+
+export function PublicCustomBadgesRow({
+  customBadges,
+  maxVisible = 3,
+}: {
+  customBadges?: UserBadgeAward[];
+  maxVisible?: number;
+}) {
+  if (!customBadges || customBadges.length === 0) return null;
+  const visible = customBadges.slice(0, maxVisible);
+  const overflow = customBadges.length - visible.length;
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {visible.map((award) => (
+        <span
+          key={award.id}
+          title={`${award.badgeTitle} · Awarded by Admin${award.note ? ` — ${award.note}` : ''}`}
+          className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-lg bg-white border border-[#7C1826]/20 text-[10px] font-extrabold uppercase tracking-tight text-[#2B0B10] shadow-2xs"
+        >
+          <CustomBadgeEmblem
+            title={award.badgeTitle}
+            tier={award.badgeTier}
+            icon={award.badgeIcon}
+            imageUrl={award.badgeImageUrl}
+            size="xs"
+          />
+          <span className="truncate max-w-[110px]">{award.badgeTitle}</span>
+        </span>
+      ))}
+      {overflow > 0 && (
+        <span className="text-[10px] font-mono font-bold text-[#7C1826] px-1.5">
+          +{overflow}
+        </span>
+      )}
     </div>
   );
 }

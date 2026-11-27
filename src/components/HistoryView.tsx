@@ -5,7 +5,7 @@ import { apiRequest, downloadAuthenticatedCsv } from '../lib/api';
 import type { AttendanceRecord } from '../types/app';
 
 export function HistoryView() {
-  const { user } = useAuth();
+  const { user, loading: authLoading, signInWithGoogle, authBusy } = useAuth();
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -49,14 +49,33 @@ export function HistoryView() {
     }
   };
 
+  if (authLoading) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-16">
+        <div className="crimson-card rounded-[28px] p-8 text-center text-[#2B0B10] space-y-3">
+          <div className="w-10 h-10 rounded-full border-2 border-[#7C1826]/25 border-t-[#7C1826] animate-spin mx-auto" />
+          <p className="text-sm font-semibold text-[#6E1420]">Restoring your session...</p>
+        </div>
+      </div>
+    );
+  }
+
   if (!user) {
     return (
       <div className="max-w-xl mx-auto px-4 py-16">
-        <div className="crimson-card rounded-[28px] p-8 text-center text-[#2B0B10]">
+        <div className="crimson-card rounded-[28px] p-8 text-center text-[#2B0B10] space-y-4">
           <h1 className="font-display text-2xl font-bold uppercase text-[#6E1420]">Sign In Required</h1>
-          <p className="text-sm text-[#6E1420]/80 mt-2">
-            Sign in with your YouTube channel account to access your personal attendance history.
+          <p className="text-sm text-[#6E1420]/80">
+            Sign in with your account to access your personal attendance history.
           </p>
+          <button
+            type="button"
+            disabled={authBusy}
+            onClick={() => void signInWithGoogle()}
+            className="btn-smooth inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#7C1826] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] disabled:opacity-60 cursor-pointer"
+          >
+            <span>{authBusy ? 'Signing in...' : 'Sign in with YouTube'}</span>
+          </button>
         </div>
       </div>
     );

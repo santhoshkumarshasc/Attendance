@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
+import { CustomBadgeEmblem, PublicCustomBadgesRow } from './AchievementBadgeEmblem';
 import type { LeaderboardEntry, ProfileAccentColor } from '../types/app';
 
 const ACCENT_BADGE_BG: Record<ProfileAccentColor, string> = {
@@ -483,7 +484,7 @@ export function LeaderboardView() {
                             className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-[#7C1826]/20 shrink-0 text-sm"
                           />
 
-                          <div className="min-w-0">
+                          <div className="min-w-0 space-y-1">
                             <p className="font-display font-bold text-sm sm:text-base text-[#2B0B10] truncate">
                               {displayName}
                             </p>
@@ -491,6 +492,9 @@ export function LeaderboardView() {
                               <p className="text-[11px] text-[#6E1420]/70 truncate">
                                 {subtitleParts.join(' · ')}
                               </p>
+                            )}
+                            {entry.customBadges && entry.customBadges.length > 0 && (
+                              <PublicCustomBadgesRow customBadges={entry.customBadges} maxVisible={2} />
                             )}
                           </div>
                         </div>
@@ -605,6 +609,38 @@ export function LeaderboardView() {
                 </p>
               </div>
             </div>
+
+            {selectedEntry.customBadges && selectedEntry.customBadges.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-[#7C1826]/12">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-[#7C1826]">
+                  Admin Awarded Badges ({selectedEntry.customBadges.length})
+                </p>
+                <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
+                  {selectedEntry.customBadges.map((award) => (
+                    <div
+                      key={award.id}
+                      className="rounded-xl bg-[#FDF4F4] border border-[#7C1826]/15 p-2.5 flex items-center gap-2.5"
+                    >
+                      <CustomBadgeEmblem
+                        title={award.badgeTitle}
+                        tier={award.badgeTier}
+                        icon={award.badgeIcon}
+                        imageUrl={award.badgeImageUrl}
+                        size="sm"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-extrabold uppercase text-[#2B0B10] truncate">
+                          {award.badgeTitle}
+                        </p>
+                        <p className="text-[11px] text-[#6E1420]/80 truncate">
+                          {award.note || award.badgeDescription}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {(selectedEntry.squadTag || selectedEntry.favoriteGame) && (
               <div className="flex flex-wrap items-center gap-3 text-xs pt-2 border-t border-[#7C1826]/12 text-[#6E1420]">

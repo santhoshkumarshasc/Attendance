@@ -11,9 +11,9 @@ import { LeaderboardView } from './components/LeaderboardView';
 import { CommunityView } from './components/CommunityView';
 import { AboutView } from './components/AboutView';
 import { AdminDashboardView } from './components/AdminDashboardView';
-import { CustomPageView } from './components/CustomPageView';
+import { YouTubeOnboardingModal } from './components/YouTubeOnboardingModal';
 import { apiRequest } from './lib/api';
-import type { AppPage, AppUser, CustomPage, LiveStatusResponse } from './types/app';
+import type { AppPage, AppUser, LiveStatusResponse } from './types/app';
 
 function AppShell({
   currentPage,
@@ -22,10 +22,6 @@ function AppShell({
   customizeSignal,
   liveStatus,
   onRefreshLive,
-  customPages,
-  activeCustomPageSlug,
-  onSelectCustomPage,
-  onRefreshCustomPages,
 }: {
   currentPage: AppPage;
   onNavigate: (page: AppPage) => void;
@@ -33,14 +29,16 @@ function AppShell({
   customizeSignal: number;
   liveStatus: LiveStatusResponse | null;
   onRefreshLive: () => Promise<void>;
-  customPages: CustomPage[];
-  activeCustomPageSlug: string | null;
-  onSelectCustomPage: (slug: string) => void;
-  onRefreshCustomPages: () => Promise<void>;
 }) {
-  const { authError, clearAuthError, user, signInWithGoogle } = useAuth();
-  const activeCustomPage =
-    customPages.find((p) => p.slug === activeCustomPageSlug) || customPages[0] || null;
+  const {
+    authError,
+    popupBlocked,
+    clearAuthError,
+    user,
+    authBusy,
+    signInWithGoogle,
+    signInWithGoogleRedirect,
+  } = useAuth();
 
   useEffect(() => {
     // Keep route valid
@@ -61,25 +59,46 @@ function AppShell({
         onNavigate={onNavigate}
         onOpenCustomizeProfile={onOpenCustomizeProfile}
         liveStatus={liveStatus}
-        customPages={customPages}
-        activeCustomPageSlug={activeCustomPageSlug}
-        onSelectCustomPage={onSelectCustomPage}
       />
 
       {authError && (
         <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4">
-          <div className="p-3.5 rounded-xl crimson-card text-[#2B0B10] text-xs font-medium flex items-center justify-between gap-3">
-            <span>{authError}</span>
-            <button
-              type="button"
-              onClick={clearAuthError}
-              className="underline font-bold cursor-pointer text-[#7C1826]"
-            >
-              Dismiss
-            </button>
+          <div className="p-3.5 rounded-xl crimson-card text-[#2B0B10] text-xs font-medium flex flex-wrap items-center justify-between gap-3">
+            <span className="flex-1 min-w-[200px]">{authError}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              {popupBlocked && (
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={() => void signInWithGoogleRedirect()}
+                  className="px-3 py-1.5 rounded-lg bg-[#7C1826] text-white font-bold uppercase tracking-wider cursor-pointer"
+                >
+                  Use Redirect Login
+                </button>
+              )}
+              {!user && (
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={() => void signInWithGoogle()}
+                  className="px-3 py-1.5 rounded-lg border border-[#7C1826]/30 text-[#7C1826] hover:bg-[#FDF4F4] font-bold uppercase tracking-wider cursor-pointer"
+                >
+                  Try Again
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={clearAuthError}
+                className="underline font-bold cursor-pointer text-[#7C1826] px-1"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         </div>
       )}
+
+      <YouTubeOnboardingModal />
 
       <main className="flex-1">
         {currentPage === 'home' && <HomeView liveStatus={liveStatus} onNavigate={onNavigate} />}
@@ -102,21 +121,9 @@ function AppShell({
         {currentPage === 'leaderboard' && <LeaderboardView />}
         {currentPage === 'community' && <CommunityView onNavigate={onNavigate} />}
         {currentPage === 'about' && <AboutView liveStatus={liveStatus} onNavigate={onNavigate} />}
-        {currentPage === 'custom-page' && (
-          <CustomPageView
-            page={activeCustomPage}
-            allPages={customPages}
-            onNavigate={onNavigate}
-            onSelectCustomPage={onSelectCustomPage}
-          />
-        )}
         {currentPage === 'admin' &&
           (user?.role === 'admin' ? (
-            <AdminDashboardView
-              onRefreshGlobalLive={onRefreshLive}
-              onRefreshCustomPages={onRefreshCustomPages}
-              onOpenCustomPage={onSelectCustomPage}
-            />
+            <AdminDashboardView onRefreshGlobalLive={onRefreshLive} />
           ) : (
             <DashboardView
               liveStatus={liveStatus}
@@ -164,23 +171,13 @@ function AppShell({
               <button type="button" onClick={() => onNavigate('about')} className="hover:text-white cursor-pointer">
                 About
               </button>
-              {customPages.map((pg) => (
-                <button
-                  key={pg.id}
-                  type="button"
-                  onClick={() => onSelectCustomPage(pg.slug)}
-                  className="hover:text-white cursor-pointer text-left"
-                >
-                  {pg.navLabel || pg.title}
-                </button>
-              ))}
             </div>
           </div>
 
           <div className="md:col-span-4 space-y-2">
             <p className="font-bold uppercase tracking-wider text-[#FFB3BD]">Channel</p>
             <p className="text-[#FFF5F5]/75">
-              Live &amp; upcoming streams sync automatically with Discord DM attendance code alerts.
+              Live attendance, verified codes, badges, and leaderboards powered 100% by Firebase.
             </p>
             <a
               href={liveStatus?.channelInfo.channelUrl || 'https://www.youtube.com/@SodaCraftTamil'}
@@ -265,8 +262,6 @@ export default function App() {
   const [currentPage, setCurrentPage] = useState<AppPage>('home');
   const [customizeSignal, setCustomizeSignal] = useState(0);
   const [liveStatus, setLiveStatus] = useState<LiveStatusResponse | null>(null);
-  const [customPages, setCustomPages] = useState<CustomPage[]>([]);
-  const [activeCustomPageSlug, setActiveCustomPageSlug] = useState<string | null>(null);
 
   const fetchLiveStatus = useCallback(async () => {
     try {
@@ -277,32 +272,16 @@ export default function App() {
     }
   }, []);
 
-  const fetchCustomPages = useCallback(async () => {
-    try {
-      const res = await apiRequest<{ pages: CustomPage[] }>('/api/pages');
-      setCustomPages(res.pages || []);
-    } catch {
-      // Non-fatal
-    }
-  }, []);
-
   useEffect(() => {
     void fetchLiveStatus();
-    void fetchCustomPages();
     const timer = setInterval(() => {
       void fetchLiveStatus();
     }, 45_000);
     return () => clearInterval(timer);
-  }, [fetchLiveStatus, fetchCustomPages]);
+  }, [fetchLiveStatus]);
 
   const handleNavigate = useCallback((page: AppPage) => {
     setCurrentPage(page);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
-  const handleSelectCustomPage = useCallback((slug: string) => {
-    setActiveCustomPageSlug(slug);
-    setCurrentPage('custom-page');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -333,10 +312,6 @@ export default function App() {
           customizeSignal={customizeSignal}
           liveStatus={liveStatus}
           onRefreshLive={fetchLiveStatus}
-          customPages={customPages}
-          activeCustomPageSlug={activeCustomPageSlug}
-          onSelectCustomPage={handleSelectCustomPage}
-          onRefreshCustomPages={fetchCustomPages}
         />
       </AuthProvider>
     </ErrorBoundary>

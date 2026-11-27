@@ -11,13 +11,6 @@ googleProvider.setCustomParameters({
   prompt: 'select_account',
 });
 
-export const youtubeGoogleProvider = new GoogleAuthProvider();
-youtubeGoogleProvider.addScope('https://www.googleapis.com/auth/youtube.readonly');
-youtubeGoogleProvider.setCustomParameters({
-  prompt: 'select_account',
-  include_granted_scopes: 'true',
-});
-
 export enum OperationType {
   CREATE = 'create',
   UPDATE = 'update',

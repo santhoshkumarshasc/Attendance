@@ -32,6 +32,7 @@ import { useAuth } from '../context/AuthContext';
 import { apiRequest, uploadLocalImage } from '../lib/api';
 import {
   AchievementBadgeEmblem,
+  CustomBadgeEmblem,
   EarnedBadgesStrip,
   getBadgeTierCardStyle,
 } from './AchievementBadgeEmblem';
@@ -177,8 +178,18 @@ export function DashboardView({
   onNavigate,
   openCustomizeSignal = 0,
 }: DashboardViewProps) {
-  const { user, firebaseUser, refreshProfile, updateProfile, connectYouTubeChannel, linkYouTubeChannel, authBusy } = useAuth();
+  const {
+    user,
+    firebaseUser,
+    loading: authLoading,
+    refreshProfile,
+    updateProfile,
+    linkYouTubeChannel,
+    signInWithGoogle,
+    authBusy,
+  } = useAuth();
   const [data, setData] = useState<DashboardResponse | null>(null);
+  const ytInputRef = React.useRef<HTMLInputElement | null>(null);
   const [loading, setLoading] = useState(true);
   const [code, setCode] = useState('');
   const [submittingCode, setSubmittingCode] = useState(false);
@@ -249,14 +260,33 @@ export function DashboardView({
     }
   }, [openCustomizeSignal]);
 
+  if (authLoading) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-16">
+        <div className="crimson-card rounded-[28px] p-8 text-center text-[#2B0B10] space-y-3">
+          <div className="w-10 h-10 rounded-full border-2 border-[#7C1826]/25 border-t-[#7C1826] animate-spin mx-auto" />
+          <p className="text-sm font-semibold text-[#6E1420]">Restoring your session...</p>
+        </div>
+      </div>
+    );
+  }
+
   if (!user) {
     return (
       <div className="max-w-xl mx-auto px-4 py-16">
-        <div className="crimson-card rounded-[28px] p-8 text-center text-[#2B0B10]">
+        <div className="crimson-card rounded-[28px] p-8 text-center text-[#2B0B10] space-y-4">
           <h1 className="font-display text-2xl font-bold uppercase text-[#6E1420]">Sign In Required</h1>
-          <p className="text-sm text-[#6E1420]/80 mt-2">
-            Sign in with Google to view your personal SodaCraftTamil dashboard.
+          <p className="text-sm text-[#6E1420]/80">
+            Sign in with Google to view your personal SodaCraftTamil dashboard, Roll No, and earned badges.
           </p>
+          <button
+            type="button"
+            disabled={authBusy}
+            onClick={() => void signInWithGoogle()}
+            className="btn-smooth inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#7C1826] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] disabled:opacity-60 cursor-pointer"
+          >
+            <span>{authBusy ? 'Signing in...' : 'Sign in with YouTube'}</span>
+          </button>
         </div>
       </div>
     );
@@ -483,15 +513,21 @@ export function DashboardView({
     link.click();
   };
 
-  const handleSyncYouTube = async () => {
+  const handleRefreshOrFocusYouTube = async () => {
     setYtSyncStatus(null);
-    const res = await connectYouTubeChannel();
-    if (res.connected) {
-      setYtSyncStatus({ type: 'success', text: res.message || 'YouTube channel synced from your Google account.' });
-      loadDashboard();
-    } else if (res.message) {
-      setYtSyncStatus({ type: 'error', text: res.message });
+    const existingTarget = profile.youtubeChannelHandle || profile.youtubeChannelId;
+    if (existingTarget) {
+      const res = await linkYouTubeChannel(existingTarget);
+      if (res.connected) {
+        setYtSyncStatus({ type: 'success', text: res.message || 'YouTube channel profile refreshed.' });
+        loadDashboard();
+      } else if (res.message) {
+        setYtSyncStatus({ type: 'error', text: res.message });
+      }
+      return;
     }
+    ytInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    ytInputRef.current?.focus();
   };
 
   const handleLinkYouTubeByHandle = async (e: React.FormEvent) => {
@@ -748,7 +784,9 @@ export function DashboardView({
               )}
             </div>
 
-            {achievements.some((a) => a.unlocked) && <EarnedBadgesStrip badges={achievements} />}
+            {(achievements.some((a) => a.unlocked) || (data?.customBadges?.length || 0) > 0) && (
+              <EarnedBadgesStrip badges={achievements} customBadges={data?.customBadges || []} />
+            )}
           </div>
         </div>
 
@@ -756,11 +794,11 @@ export function DashboardView({
           <button
             type="button"
             disabled={authBusy}
-            onClick={() => void handleSyncYouTube()}
+            onClick={() => void handleRefreshOrFocusYouTube()}
             className={`btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-bold uppercase tracking-wider cursor-pointer transition-colors disabled:opacity-60 ${themeStyle.secondaryBtn}`}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${authBusy ? 'animate-spin' : ''}`} />
-            <span>{profile.youtubeChannelId ? 'Sync YouTube' : 'Connect YouTube'}</span>
+            <span>{profile.youtubeChannelId ? 'Refresh YouTube' : 'Link YouTube'}</span>
           </button>
           <button
             type="button"
@@ -901,20 +939,23 @@ export function DashboardView({
                 <span>Open Channel</span>
               </a>
             )}
-            <button
-              type="button"
-              disabled={authBusy}
-              onClick={() => void handleSyncYouTube()}
-              className="btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#7C1826]/25 bg-[#FDF4F4] text-[#6E1420] text-xs font-bold uppercase tracking-wider hover:bg-white disabled:opacity-60 whitespace-nowrap cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${authBusy ? 'animate-spin' : ''}`} />
-              <span>{profile.youtubeChannelId ? 'Sync via Google' : 'Google YouTube Sync'}</span>
-            </button>
+            {profile.youtubeChannelId && (
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={() => void handleRefreshOrFocusYouTube()}
+                className="btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#7C1826]/25 bg-[#FDF4F4] text-[#6E1420] text-xs font-bold uppercase tracking-wider hover:bg-white disabled:opacity-60 whitespace-nowrap cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${authBusy ? 'animate-spin' : ''}`} />
+                <span>Refresh Profile</span>
+              </button>
+            )}
           </div>
         </div>
 
         <form onSubmit={handleLinkYouTubeByHandle} className="flex flex-col sm:flex-row gap-2.5 pt-2 border-t border-[#7C1826]/10">
           <input
+            ref={ytInputRef}
             type="text"
             placeholder="Paste YouTube @handle (e.g. @SodaCraftTamil) or Channel URL..."
             value={ytChannelInput}
@@ -1503,56 +1544,118 @@ export function DashboardView({
           </div>
         </div>
 
-        <div className="lg:col-span-7 crimson-card rounded-[24px] p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[#7C1826]" />
-              <h2 className="font-display text-lg font-bold uppercase text-[#6E1420]">
-                Achievement Badges
-              </h2>
+        <div className="lg:col-span-7 crimson-card rounded-[24px] p-6 space-y-5">
+          {/* Admin-Awarded Custom Badges */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Award className="w-4 h-4 text-[#7C1826]" />
+                <h2 className="font-display text-lg font-bold uppercase text-[#6E1420]">
+                  Admin Awarded Custom Badges
+                </h2>
+              </div>
+              <span className="font-mono text-xs text-[#6E1420]/75 tabular-nums">
+                {data?.customBadges?.length || 0} awarded
+              </span>
             </div>
-            <span className="font-mono text-xs text-[#6E1420]/75 tabular-nums">
-              {achievements.filter((a) => a.unlocked).length}/{achievements.length || 8} badges unlocked
-            </span>
+
+            {data?.customBadges && data.customBadges.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {data.customBadges.map((award) => {
+                  const tierCard = getBadgeTierCardStyle(award.badgeTier || 'gold');
+                  return (
+                    <div
+                      key={award.id}
+                      className={`rounded-2xl border p-3.5 flex items-start gap-3 ${tierCard.cardTint} text-[#2B0B10]`}
+                    >
+                      <CustomBadgeEmblem
+                        title={award.badgeTitle}
+                        tier={award.badgeTier}
+                        icon={award.badgeIcon}
+                        imageUrl={award.badgeImageUrl}
+                        size="md"
+                      />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-extrabold uppercase truncate">
+                            {award.badgeTitle}
+                          </p>
+                          <span className={`text-[10px] font-bold uppercase tracking-wider shrink-0 ${tierCard.label}`}>
+                            {award.badgeTier} · Admin
+                          </span>
+                        </div>
+                        <p className="text-[11px] opacity-85 leading-snug">{award.badgeDescription}</p>
+                        {award.note && (
+                          <p className="text-[11px] font-semibold text-[#7C1826] leading-snug pt-0.5">
+                            &ldquo;{award.note}&rdquo;
+                          </p>
+                        )}
+                        <p className="text-[10px] font-mono opacity-65 pt-0.5">
+                          Awarded {new Date(award.awardedAt).toLocaleDateString()}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-[#FDF4F4] border border-dashed border-[#7C1826]/20 px-4 py-3 text-xs text-[#6E1420]/75">
+                Special custom badges granted directly by SodaCraftTamil Admins for events, giveaways, and top community support will appear here and on your public profile.
+              </div>
+            )}
           </div>
 
-          {achievements.length === 0 ? (
-            <p className="text-xs text-[#6E1420]/75">Loading achievement badges...</p>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {achievements.map((badge) => {
-                const tierCard = getBadgeTierCardStyle(badge.tier || 'crimson');
-                return (
-                  <div
-                    key={badge.id}
-                    className={`rounded-2xl border p-3.5 flex items-start gap-3 transition-colors ${
-                      badge.unlocked
-                        ? `${tierCard.cardTint} text-[#2B0B10]`
-                        : 'bg-white/60 border-[#7C1826]/12 text-[#6E1420]/55'
-                    }`}
-                  >
-                    <AchievementBadgeEmblem badge={badge} size="md" />
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-extrabold uppercase truncate">
-                          {badge.badgeTitle || badge.label}
-                        </p>
-                        <span
-                          className={`text-[10px] font-bold uppercase tracking-wider shrink-0 ${
-                            badge.unlocked ? tierCard.label : 'text-[#6E1420]/45'
-                          }`}
-                        >
-                          {badge.unlocked ? `${badge.tier} Badge` : 'Locked'}
-                        </span>
-                      </div>
-                      <p className="text-[11px] font-semibold opacity-90 truncate">{badge.label}</p>
-                      <p className="text-[11px] opacity-75 leading-snug">{badge.description}</p>
-                    </div>
-                  </div>
-                );
-              })}
+          <div className="border-t border-[#7C1826]/12 pt-4 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#7C1826]" />
+                <h2 className="font-display text-lg font-bold uppercase text-[#6E1420]">
+                  Achievement Badges
+                </h2>
+              </div>
+              <span className="font-mono text-xs text-[#6E1420]/75 tabular-nums">
+                {achievements.filter((a) => a.unlocked).length}/{achievements.length || 8} badges unlocked
+              </span>
             </div>
-          )}
+
+            {achievements.length === 0 ? (
+              <p className="text-xs text-[#6E1420]/75">Loading achievement badges...</p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {achievements.map((badge) => {
+                  const tierCard = getBadgeTierCardStyle(badge.tier || 'crimson');
+                  return (
+                    <div
+                      key={badge.id}
+                      className={`rounded-2xl border p-3.5 flex items-start gap-3 transition-colors ${
+                        badge.unlocked
+                          ? `${tierCard.cardTint} text-[#2B0B10]`
+                          : 'bg-white/60 border-[#7C1826]/12 text-[#6E1420]/55'
+                      }`}
+                    >
+                      <AchievementBadgeEmblem badge={badge} size="md" />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-extrabold uppercase truncate">
+                            {badge.badgeTitle || badge.label}
+                          </p>
+                          <span
+                            className={`text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+                              badge.unlocked ? tierCard.label : 'text-[#6E1420]/45'
+                            }`}
+                          >
+                            {badge.unlocked ? `${badge.tier} Badge` : 'Locked'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] font-semibold opacity-90 truncate">{badge.label}</p>
+                        <p className="text-[11px] opacity-75 leading-snug">{badge.description}</p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
