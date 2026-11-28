@@ -125,6 +125,56 @@ service cloud.firestore {
         && getAfter(votePath).data.updatedAt == request.time;
     }
 
+    // Validation Blueprint: Profile Customization & YouTube Sync fields (used on partial updates so legacy docs never fail)
+    function isValidProfileCustomizationFields(data) {
+      return (!('fullName' in data) || (data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120))
+        && isOptionalString(data, 'photoUrl', 250000)
+        && isOptionalString(data, 'bio', 300)
+        && isOptionalString(data, 'gamingHandle', 64)
+        && isOptionalString(data, 'favoriteGame', 80)
+        && isOptionalString(data, 'squadTag', 32)
+        && isOptionalString(data, 'discordTag', 64)
+        && (!('cardTheme' in data) || data.cardTheme == null || (data.cardTheme is string && data.cardTheme in ['white', 'black', 'red', 'midnight', 'emerald', 'royal', 'sunset', 'glass']))
+        && (!('accentColor' in data) || data.accentColor == null || (data.accentColor is string && data.accentColor in ['red', 'gold', 'emerald', 'cyan', 'violet', 'rose', 'amber', 'lime']))
+        && (!('avatarFrame' in data) || data.avatarFrame == null || (data.avatarFrame is string && data.avatarFrame in ['none', 'accent', 'gold', 'glow', 'rainbow', 'fire', 'cyber', 'pixel']))
+        && (!('avatarShape' in data) || data.avatarShape == null || (data.avatarShape is string && data.avatarShape in ['rounded', 'circle', 'hexagon', 'square']))
+        && (!('fontStyle' in data) || data.fontStyle == null || (data.fontStyle is string && data.fontStyle in ['outfit', 'press-start', 'orbitron', 'cinzel', 'bangers', 'oswald', 'jetbrains', 'playfair']))
+        && isOptionalString(data, 'customFontName', 64)
+        && isOptionalString(data, 'bannerUrl', 350000)
+        && (!('bannerPreset' in data) || data.bannerPreset == null || (data.bannerPreset is string && data.bannerPreset in ['none', 'crimson-forge', 'nether-portal', 'emerald-craft', 'golden-arena', 'cyber-grid', 'midnight-aurora', 'sunset-drift']))
+        && (!('cardAnimation' in data) || data.cardAnimation == null || (data.cardAnimation is string && data.cardAnimation in ['none', 'aurora', 'particles', 'shimmer', 'matrix', 'starfield', 'pulse-border', 'cyber-scan', 'confetti']))
+        && isOptionalString(data, 'customAnimationUrl', 1024)
+        && (!('animationOpacity' in data) || data.animationOpacity == null || ((data.animationOpacity is int || data.animationOpacity is float) && data.animationOpacity >= 10 && data.animationOpacity <= 100))
+        && (!('nameEffect' in data) || data.nameEffect == null || (data.nameEffect is string && data.nameEffect in ['none', 'gradient', 'glow', 'outline', 'rainbow']))
+        && isOptionalString(data, 'statusMood', 48)
+        && isOptionalBool(data, 'showHandlePublic')
+        && isOptionalBool(data, 'showGamePublic')
+        && isOptionalString(data, 'youtubeChannelId', 128)
+        && isOptionalString(data, 'youtubeChannelTitle', 120)
+        && isOptionalString(data, 'youtubeChannelHandle', 80)
+        && isOptionalString(data, 'youtubeChannelAvatar', 1024)
+        && isOptionalString(data, 'youtubeChannelUrl', 512)
+        && isOptionalNonNegNum(data, 'youtubeSubscriberCount')
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Admin Member Patch fields (immune to unrelated legacy fields)
+    function isValidAdminProfilePatch(data) {
+      return isValidProfileCustomizationFields(data)
+        && isOptionalString(data, 'rollNumber', 32)
+        && isOptionalString(data, 'registerNumber', 32)
+        && (!('status' in data) || (data.status is string && data.status in ['approved', 'pending', 'rejected', 'suspended']))
+        && (!('role' in data) || (data.role is string && data.role in ['member', 'admin']))
+        && (!('points' in data) || (data.points is int && data.points >= 0 && data.points <= 10000000))
+        && (!('streamsAttended' in data) || (data.streamsAttended is int && data.streamsAttended >= 0 && data.streamsAttended <= 100000))
+        && isOptionalString(data, 'lastAttendedVideoId', 128)
+        && (!('recentAttendanceDates' in data) || (
+          data.recentAttendanceDates is list
+          && data.recentAttendanceDates.size() <= 50
+          && (data.recentAttendanceDates.size() == 0 || (data.recentAttendanceDates[0] is string && data.recentAttendanceDates[0].size() <= 64))
+        ));
+    }
+
     // Validation Blueprint: UserProfile
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
@@ -146,7 +196,7 @@ service cloud.firestore {
         && data.uid == userId
         && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
-        && isOptionalString(data, 'photoUrl', 160000)
+        && isOptionalString(data, 'photoUrl', 250000)
         && isOptionalString(data, 'rollNumber', 32)
         && isOptionalString(data, 'registerNumber', 32)
         && data.status is string && data.status in ['approved', 'pending', 'rejected', 'suspended']
@@ -154,32 +204,7 @@ service cloud.firestore {
         && data.points is int && data.points >= 0 && data.points <= 10000000
         && data.streamsAttended is int && data.streamsAttended >= 0 && data.streamsAttended <= 100000
         && isOptionalString(data, 'lastAttendedVideoId', 128)
-        && isOptionalString(data, 'bio', 300)
-        && isOptionalString(data, 'gamingHandle', 64)
-        && isOptionalString(data, 'favoriteGame', 80)
-        && isOptionalString(data, 'squadTag', 32)
-        && isOptionalString(data, 'discordTag', 64)
-        && (!('cardTheme' in data) || data.cardTheme == null || (data.cardTheme is string && data.cardTheme in ['white', 'black', 'red', 'midnight', 'emerald', 'royal', 'sunset', 'glass']))
-        && (!('accentColor' in data) || data.accentColor == null || (data.accentColor is string && data.accentColor in ['red', 'gold', 'emerald', 'cyan', 'violet', 'rose', 'amber', 'lime']))
-        && (!('avatarFrame' in data) || data.avatarFrame == null || (data.avatarFrame is string && data.avatarFrame in ['none', 'accent', 'gold', 'glow', 'rainbow', 'fire', 'cyber', 'pixel']))
-        && (!('avatarShape' in data) || data.avatarShape == null || (data.avatarShape is string && data.avatarShape in ['rounded', 'circle', 'hexagon', 'square']))
-        && (!('fontStyle' in data) || data.fontStyle == null || (data.fontStyle is string && data.fontStyle in ['outfit', 'press-start', 'orbitron', 'cinzel', 'bangers', 'oswald', 'jetbrains', 'playfair']))
-        && isOptionalString(data, 'customFontName', 64)
-        && isOptionalString(data, 'bannerUrl', 220000)
-        && (!('bannerPreset' in data) || data.bannerPreset == null || (data.bannerPreset is string && data.bannerPreset in ['none', 'crimson-forge', 'nether-portal', 'emerald-craft', 'golden-arena', 'cyber-grid', 'midnight-aurora', 'sunset-drift']))
-        && (!('cardAnimation' in data) || data.cardAnimation == null || (data.cardAnimation is string && data.cardAnimation in ['none', 'aurora', 'particles', 'shimmer', 'matrix', 'starfield', 'pulse-border', 'cyber-scan', 'confetti']))
-        && isOptionalString(data, 'customAnimationUrl', 1024)
-        && (!('animationOpacity' in data) || data.animationOpacity == null || (data.animationOpacity is int && data.animationOpacity >= 10 && data.animationOpacity <= 100))
-        && (!('nameEffect' in data) || data.nameEffect == null || (data.nameEffect is string && data.nameEffect in ['none', 'gradient', 'glow', 'outline', 'rainbow']))
-        && isOptionalString(data, 'statusMood', 48)
-        && isOptionalBool(data, 'showHandlePublic')
-        && isOptionalBool(data, 'showGamePublic')
-        && isOptionalString(data, 'youtubeChannelId', 128)
-        && isOptionalString(data, 'youtubeChannelTitle', 120)
-        && isOptionalString(data, 'youtubeChannelHandle', 80)
-        && isOptionalString(data, 'youtubeChannelAvatar', 1024)
-        && isOptionalString(data, 'youtubeChannelUrl', 512)
-        && isOptionalNonNegNum(data, 'youtubeSubscriberCount')
+        && isValidProfileCustomizationFields(data)
         && isOptionalString(data, 'registeredAt', 64)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -205,30 +230,7 @@ service cloud.firestore {
         && data.memberId == userId
         && data.isPublic is bool && data.isPublic == true
         && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
-        && isOptionalString(data, 'photoUrl', 160000)
-        && isOptionalString(data, 'gamingHandle', 64)
-        && isOptionalString(data, 'favoriteGame', 80)
-        && isOptionalString(data, 'squadTag', 32)
-        && isOptionalString(data, 'bio', 300)
-        && (!('cardTheme' in data) || data.cardTheme == null || (data.cardTheme is string && data.cardTheme in ['white', 'black', 'red', 'midnight', 'emerald', 'royal', 'sunset', 'glass']))
-        && (!('accentColor' in data) || data.accentColor == null || (data.accentColor is string && data.accentColor in ['red', 'gold', 'emerald', 'cyan', 'violet', 'rose', 'amber', 'lime']))
-        && (!('avatarFrame' in data) || data.avatarFrame == null || (data.avatarFrame is string && data.avatarFrame in ['none', 'accent', 'gold', 'glow', 'rainbow', 'fire', 'cyber', 'pixel']))
-        && (!('avatarShape' in data) || data.avatarShape == null || (data.avatarShape is string && data.avatarShape in ['rounded', 'circle', 'hexagon', 'square']))
-        && (!('fontStyle' in data) || data.fontStyle == null || (data.fontStyle is string && data.fontStyle in ['outfit', 'press-start', 'orbitron', 'cinzel', 'bangers', 'oswald', 'jetbrains', 'playfair']))
-        && isOptionalString(data, 'customFontName', 64)
-        && isOptionalString(data, 'bannerUrl', 220000)
-        && (!('bannerPreset' in data) || data.bannerPreset == null || (data.bannerPreset is string && data.bannerPreset in ['none', 'crimson-forge', 'nether-portal', 'emerald-craft', 'golden-arena', 'cyber-grid', 'midnight-aurora', 'sunset-drift']))
-        && (!('cardAnimation' in data) || data.cardAnimation == null || (data.cardAnimation is string && data.cardAnimation in ['none', 'aurora', 'particles', 'shimmer', 'matrix', 'starfield', 'pulse-border', 'cyber-scan', 'confetti']))
-        && isOptionalString(data, 'customAnimationUrl', 1024)
-        && (!('animationOpacity' in data) || data.animationOpacity == null || (data.animationOpacity is int && data.animationOpacity >= 10 && data.animationOpacity <= 100))
-        && (!('nameEffect' in data) || data.nameEffect == null || (data.nameEffect is string && data.nameEffect in ['none', 'gradient', 'glow', 'outline', 'rainbow']))
-        && isOptionalString(data, 'statusMood', 48)
-        && isOptionalString(data, 'youtubeChannelId', 128)
-        && isOptionalString(data, 'youtubeChannelTitle', 120)
-        && isOptionalString(data, 'youtubeChannelHandle', 80)
-        && isOptionalString(data, 'youtubeChannelAvatar', 1024)
-        && isOptionalString(data, 'youtubeChannelUrl', 512)
-        && isOptionalNonNegNum(data, 'youtubeSubscriberCount')
+        && isValidProfileCustomizationFields(data)
         && data.points is int && data.points >= 0 && data.points <= 10000000
         && data.streamsAttended is int && data.streamsAttended >= 0 && data.streamsAttended <= 100000
         && isOptionalString(data, 'lastAttendedVideoId', 128)
@@ -517,15 +519,10 @@ service cloud.firestore {
               incoming().points
             )
           )
-          // Tier 2A: Owner Profile & YouTube Customization (cannot change role, status, rollNumber, registerNumber, points, streamsAttended; YouTube link locked once set)
+          // Tier 2A: Owner Profile & YouTube Customization (strict allowlist + field validation, immune to unrelated legacy fields; YouTube link locked once set)
           || (
             isOwner(userId)
-            && isValidUserProfile(incoming(), userId)
-            && (!('uid' in existing()) || incoming().uid == existing().uid)
-            && (
-              (!('createdAt' in existing()) && incoming().createdAt == request.time)
-              || ('createdAt' in existing() && incoming().createdAt == existing().createdAt)
-            )
+            && isValidProfileCustomizationFields(incoming())
             && isYouTubeLinkUnchangedOrFirstLink(existing(), incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'photoUrl', 'bio', 'gamingHandle', 'favoriteGame', 'squadTag', 'discordTag',
@@ -548,7 +545,7 @@ service cloud.firestore {
             && incoming().points == 0
             && incoming().streamsAttended == 0
           )
-          // Tier 1: Admin full update
+          // Tier 1A: Admin full validated update
           || (
             isAdmin()
             && isValidUserProfile(incoming(), userId)
@@ -557,6 +554,21 @@ service cloud.firestore {
               (!('createdAt' in existing()) && incoming().createdAt == request.time)
               || ('createdAt' in existing() && incoming().createdAt == existing().createdAt)
             )
+          )
+          // Tier 1B: Admin targeted member patch (immune to unrelated legacy fields)
+          || (
+            isAdmin()
+            && isValidAdminProfilePatch(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'photoUrl', 'bio', 'gamingHandle', 'favoriteGame', 'squadTag', 'discordTag',
+              'cardTheme', 'accentColor', 'avatarFrame', 'avatarShape', 'fontStyle',
+              'customFontName', 'bannerUrl', 'bannerPreset', 'cardAnimation',
+              'customAnimationUrl', 'animationOpacity', 'nameEffect', 'statusMood',
+              'showHandlePublic', 'showGamePublic',
+              'rollNumber', 'registerNumber', 'status', 'role', 'points', 'streamsAttended', 'lastAttendedVideoId',
+              'youtubeChannelId', 'youtubeChannelTitle', 'youtubeChannelHandle',
+              'youtubeChannelAvatar', 'youtubeChannelUrl', 'youtubeSubscriberCount', 'updatedAt'
+            ])
           )
         );
       allow delete: if isValidId(userId) && isAdmin();
@@ -607,11 +619,11 @@ service cloud.firestore {
               incoming().points
             )
           )
-          // Owner Profile & YouTube Customization Sync (YouTube link locked once set)
+          // Owner Profile & YouTube Customization Sync (strict allowlist + field validation, immune to unrelated legacy fields; YouTube link locked once set)
           || (
             isOwner(userId)
-            && isValidPublicProfile(incoming(), userId)
-            && incoming().memberId == existing().memberId
+            && isValidProfileCustomizationFields(incoming())
+            && (!('memberId' in existing()) || incoming().memberId == existing().memberId)
             && isYouTubeLinkUnchangedOrFirstLink(existing(), incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'photoUrl', 'bio', 'gamingHandle', 'favoriteGame', 'squadTag',
@@ -622,10 +634,25 @@ service cloud.firestore {
               'youtubeChannelAvatar', 'youtubeChannelUrl', 'youtubeSubscriberCount', 'updatedAt'
             ])
           )
+          // Admin full validated update
           || (
             isAdmin()
             && isValidPublicProfile(incoming(), userId)
-            && incoming().memberId == existing().memberId
+            && (!('memberId' in existing()) || incoming().memberId == existing().memberId)
+          )
+          // Admin targeted public profile patch (immune to unrelated legacy fields)
+          || (
+            isAdmin()
+            && isValidAdminProfilePatch(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'photoUrl', 'bio', 'gamingHandle', 'favoriteGame', 'squadTag',
+              'cardTheme', 'accentColor', 'avatarFrame', 'avatarShape', 'fontStyle',
+              'customFontName', 'bannerUrl', 'bannerPreset', 'cardAnimation',
+              'customAnimationUrl', 'animationOpacity', 'nameEffect', 'statusMood',
+              'status', 'points', 'streamsAttended', 'lastAttendedVideoId', 'recentAttendanceDates',
+              'youtubeChannelId', 'youtubeChannelTitle', 'youtubeChannelHandle',
+              'youtubeChannelAvatar', 'youtubeChannelUrl', 'youtubeSubscriberCount', 'updatedAt'
+            ])
           )
         );
       allow delete: if isValidId(userId) && isAdmin();

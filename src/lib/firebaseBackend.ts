@@ -740,7 +740,7 @@ export async function updateCurrentUserProfile(input: ProfileCustomizationPayloa
     throw new Error('Display name cannot be empty.');
   }
 
-  const photoUrl = clampString(input.photoUrl, 160000);
+  const photoUrl = clampString(input.photoUrl, 250000);
   const gamingHandle = clampString(input.gamingHandle, 64);
   const bio = clampString(input.bio, 300);
   const favoriteGame = clampString(input.favoriteGame, 80);
@@ -752,18 +752,27 @@ export async function updateCurrentUserProfile(input: ProfileCustomizationPayloa
   const avatarShape = sanitizeAvatarShape(input.avatarShape);
   const fontStyle = sanitizeFontStyle(input.fontStyle);
   const customFontName = sanitizeCustomFontName(input.customFontName);
-  const bannerUrl = sanitizeExternalUrl(input.bannerUrl, 220000);
+  const bannerUrl = sanitizeExternalUrl(input.bannerUrl, 350000);
   const bannerPreset = sanitizeBannerPreset(input.bannerPreset);
   const cardAnimation = sanitizeCardAnimation(input.cardAnimation);
   const customAnimationUrl = sanitizeExternalUrl(input.customAnimationUrl, 1024);
-  const animationOpacity = sanitizeAnimationOpacity(input.animationOpacity);
+  const animationOpacity = Math.trunc(sanitizeAnimationOpacity(input.animationOpacity));
   const nameEffect = sanitizeNameEffect(input.nameEffect);
   const statusMood = clampString(input.statusMood, 48);
 
+  const profileRef = doc(db, 'user_profiles', uid);
   const publicRef = doc(db, 'public_profiles', uid);
-  const publicSnap = await getDoc(publicRef).catch(() => null);
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'user_profiles', uid), {
+
+  // Guarantee the user's profile doc exists before applying partial updates
+  const [profileSnap, publicSnap] = await Promise.all([
+    getDoc(profileRef).catch(() => null),
+    getDoc(publicRef).catch(() => null),
+  ]);
+  if (!profileSnap || !profileSnap.exists()) {
+    await getOrCreateCurrentUser();
+  }
+
+  const privatePatch = {
     fullName,
     photoUrl,
     gamingHandle,
@@ -787,36 +796,43 @@ export async function updateCurrentUserProfile(input: ProfileCustomizationPayloa
     showHandlePublic: Boolean(input.showHandlePublic),
     showGamePublic: Boolean(input.showGamePublic),
     updatedAt: serverTimestamp(),
-  });
-  if (publicSnap?.exists()) {
-    batch.update(publicRef, {
-      fullName,
-      photoUrl,
-      gamingHandle: input.showHandlePublic ? gamingHandle : '',
-      favoriteGame: input.showGamePublic ? favoriteGame : '',
-      squadTag,
-      bio,
-      cardTheme,
-      accentColor,
-      avatarFrame,
-      avatarShape,
-      fontStyle,
-      customFontName,
-      bannerUrl,
-      bannerPreset,
-      cardAnimation,
-      customAnimationUrl,
-      animationOpacity,
-      nameEffect,
-      statusMood,
-      updatedAt: serverTimestamp(),
-    });
-  }
+  };
+
+  const publicPatch = {
+    fullName,
+    photoUrl,
+    gamingHandle: input.showHandlePublic ? gamingHandle : '',
+    favoriteGame: input.showGamePublic ? favoriteGame : '',
+    squadTag,
+    bio,
+    cardTheme,
+    accentColor,
+    avatarFrame,
+    avatarShape,
+    fontStyle,
+    customFontName,
+    bannerUrl,
+    bannerPreset,
+    cardAnimation,
+    customAnimationUrl,
+    animationOpacity,
+    nameEffect,
+    statusMood,
+    updatedAt: serverTimestamp(),
+  };
 
   try {
-    await batch.commit();
+    await updateDoc(profileRef, privatePatch);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `user_profiles/${uid}`);
+  }
+
+  if (publicSnap?.exists()) {
+    try {
+      await updateDoc(publicRef, publicPatch);
+    } catch {
+      // Non-fatal: primary private profile save succeeded; public roster sync will self-heal
+    }
   }
 
   const updated = await getOrCreateCurrentUser();

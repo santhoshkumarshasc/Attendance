@@ -28,7 +28,7 @@
         "photoUrl": {
           "type": "string",
           "description": "Profile avatar URL or compressed data URI.",
-          "maxLength": 160000
+          "maxLength": 250000
         },
         "rollNumber": {
           "type": "string",
@@ -108,7 +108,7 @@
         },
         "bannerUrl": {
           "type": "string",
-          "maxLength": 220000
+          "maxLength": 350000
         },
         "bannerPreset": {
           "type": "string",
@@ -210,7 +210,7 @@
         },
         "photoUrl": {
           "type": "string",
-          "maxLength": 160000
+          "maxLength": 250000
         },
         "gamingHandle": {
           "type": "string",
@@ -254,7 +254,7 @@
         },
         "bannerUrl": {
           "type": "string",
-          "maxLength": 220000
+          "maxLength": 350000
         },
         "bannerPreset": {
           "type": "string",
