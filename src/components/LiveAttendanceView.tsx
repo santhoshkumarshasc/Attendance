@@ -14,6 +14,10 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
+import {
+  subscribeToPublicLivestreams,
+  subscribeToUserAttendanceForStream,
+} from '../lib/firebaseBackend';
 import { AchievementBadgeEmblem } from './AchievementBadgeEmblem';
 import type { AchievementBadge, AppPage, LiveStatusResponse, LiveStream } from '../types/app';
 
@@ -53,20 +57,24 @@ export function LiveAttendanceView({
   const attendanceOpen = Boolean(liveStream?.attendanceOpen);
 
   useEffect(() => {
-    apiRequest<{ livestreams: LiveStream[] }>('/api/livestreams')
-      .then((res) => setPastStreams(res.livestreams))
-      .catch(() => {});
-  }, [liveStatus?.lastCheckedAt]);
+    const unsubscribe = subscribeToPublicLivestreams((streams) => {
+      setPastStreams(streams);
+    });
+    return () => unsubscribe();
+  }, []);
 
   useEffect(() => {
-    if (!user || !isLive) {
+    if (!user || !isLive || !liveStream?.videoId) {
       setAlreadyMarked(false);
       return;
     }
-    apiRequest<{ alreadyMarkedCurrent: boolean }>('/api/dashboard', { requireAuth: true })
-      .then((d) => setAlreadyMarked(d.alreadyMarkedCurrent))
-      .catch(() => {});
-  }, [user, isLive, liveStream?.videoId]);
+    const unsubscribe = subscribeToUserAttendanceForStream(
+      user.id,
+      liveStream.videoId,
+      (marked) => setAlreadyMarked(marked)
+    );
+    return () => unsubscribe();
+  }, [user?.id, isLive, liveStream?.videoId]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -129,7 +137,9 @@ export function LiveAttendanceView({
       setUnlockedBadges(res.newlyUnlockedBadges || []);
       setAlreadyMarked(true);
       setCode('');
-      await Promise.all([refreshProfile(), onRefreshLive()]);
+      // Real-time Firestore listeners update user profile & live count immediately; trigger background sync without blocking UI
+      void refreshProfile().catch(() => {});
+      void onRefreshLive().catch(() => {});
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Unable to mark attendance.');
     } finally {

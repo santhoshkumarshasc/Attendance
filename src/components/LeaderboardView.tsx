@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
+import { subscribeToPublicProfilesChanges } from '../lib/firebaseBackend';
 import { CustomBadgeEmblem, PublicCustomBadgesRow } from './AchievementBadgeEmblem';
 import type { LeaderboardEntry, ProfileAccentColor } from '../types/app';
 
@@ -76,14 +77,35 @@ export function LeaderboardView() {
   const [showScrollTop, setShowScrollTop] = useState(false);
 
   useEffect(() => {
-    setLoading(true);
-    apiRequest<{ entries: LeaderboardEntry[]; totalTracked?: number }>(`/api/leaderboard?period=${period}`)
-      .then((res) => {
-        setEntries(res.entries || []);
-        setTotalTracked(res.totalTracked ?? res.entries?.length ?? 0);
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    let active = true;
+    const fetchBoard = (showLoader: boolean) => {
+      if (showLoader) setLoading(true);
+      apiRequest<{ entries: LeaderboardEntry[]; totalTracked?: number }>(`/api/leaderboard?period=${period}`)
+        .then((res) => {
+          if (!active) return;
+          setEntries(res.entries || []);
+          setTotalTracked(res.totalTracked ?? res.entries?.length ?? 0);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active && showLoader) setLoading(false);
+        });
+    };
+
+    fetchBoard(true);
+    let debounceTimer: number | null = null;
+    const unsubscribe = subscribeToPublicProfilesChanges(() => {
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        fetchBoard(false);
+      }, 250);
+    });
+    return () => {
+      active = false;
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      unsubscribe();
+    };
   }, [period]);
 
   useEffect(() => {

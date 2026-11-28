@@ -335,7 +335,8 @@ export function DashboardView({
       setCodeSuccess(res.message);
       setNewlyUnlockedBadges(res.newlyUnlockedBadges || []);
       setCode('');
-      await Promise.all([refreshProfile(), onRefreshLive()]);
+      void refreshProfile().catch(() => {});
+      void onRefreshLive().catch(() => {});
       loadDashboard();
     } catch (err) {
       setCodeError(err instanceof Error ? err.message : 'Unable to verify attendance code.');

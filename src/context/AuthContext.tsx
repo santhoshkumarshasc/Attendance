@@ -11,6 +11,7 @@ import { auth, ensureAuthPersistence, formatUserFriendlyError, googleProvider } 
 import {
   getOrCreateCurrentUser,
   linkYouTubeChannelInFirestore,
+  subscribeToCurrentUserProfile,
   syncLinkedYouTubeProfileInFirestore,
   updateCurrentUserProfile,
   type ProfileCustomizationPayload,
@@ -364,6 +365,15 @@ export function AuthProvider({
       }
     };
   }, [commitUser, loadFirebaseUser]);
+
+  // Real-time Firestore listener for current user profile so points, status, and YouTube updates sync instantly
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid) return;
+    return subscribeToCurrentUserProfile(uid, (liveUser) => {
+      commitUser(liveUser);
+    });
+  }, [firebaseUser?.uid, commitUser]);
 
   const signInWithGoogleRedirect = useCallback(async () => {
     setAuthError(null);

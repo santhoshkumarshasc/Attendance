@@ -13,7 +13,7 @@ import { AboutView } from './components/AboutView';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { YouTubeOnboardingModal } from './components/YouTubeOnboardingModal';
 import { apiRequest } from './lib/api';
-import { subscribeToPublicLivestreams } from './lib/firebaseBackend';
+import { getLiveStatus, subscribeToPublicLivestreams } from './lib/firebaseBackend';
 import type { AppPage, AppUser, LiveStatusResponse } from './types/app';
 
 function AppShell({
@@ -326,14 +326,20 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void fetchLiveStatus();
-    const unsubscribe = subscribeToPublicLivestreams(() => {
-      void fetchLiveStatus();
+    let active = true;
+    const unsubscribe = subscribeToPublicLivestreams((streams) => {
+      void getLiveStatus({ streamsOverride: streams, skipYouTubeFetch: true })
+        .then((fastStatus) => {
+          if (active) setLiveStatus(fastStatus);
+        })
+        .catch(() => {});
     });
+    void fetchLiveStatus();
     const timer = setInterval(() => {
       void fetchLiveStatus();
     }, 30_000);
     return () => {
+      active = false;
       unsubscribe();
       clearInterval(timer);
     };

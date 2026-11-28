@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
+import { subscribeToCommunityChanges } from '../lib/firebaseBackend';
 import { CustomBadgeEmblem, PublicCustomBadgesRow } from './AchievementBadgeEmblem';
 import type {
   AppPage,
@@ -54,22 +55,37 @@ export function CommunityView({ onNavigate }: CommunityViewProps) {
   const [gameFilter, setGameFilter] = useState('all');
   const [selectedMember, setSelectedMember] = useState<PublicRosterMember | null>(null);
 
-  const loadHub = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await apiRequest<CommunityHubResponse>('/api/community', {
-        requireAuth: Boolean(user),
-      });
-      setHub(res);
-    } catch {
-      // Non-fatal
-    } finally {
-      setLoading(false);
-    }
-  }, [user]);
+  const loadHub = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      try {
+        const res = await apiRequest<CommunityHubResponse>('/api/community', {
+          requireAuth: Boolean(user),
+        });
+        setHub(res);
+      } catch {
+        // Non-fatal
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [user]
+  );
 
   useEffect(() => {
-    void loadHub();
+    void loadHub(false);
+    let debounceTimer: number | null = null;
+    const unsubscribe = subscribeToCommunityChanges(() => {
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        void loadHub(true);
+      }, 250);
+    });
+    return () => {
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      unsubscribe();
+    };
   }, [loadHub]);
 
   const handleVote = async (pollId: number, optionIndex: number) => {

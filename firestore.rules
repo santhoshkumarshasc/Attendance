@@ -55,30 +55,31 @@ service cloud.firestore {
     }
 
     function isOptionalString(data, key, maxLen) {
-      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
     }
 
     function isOptionalBool(data, key) {
-      return !(key in data) || (data[key] is bool);
+      return !(key in data) || data[key] == null || (data[key] is bool);
     }
 
     function isOptionalNonNegNum(data, key) {
-      return !(key in data) || ((data[key] is int || data[key] is float) && data[key] >= 0);
+      return !(key in data) || data[key] == null || ((data[key] is int || data[key] is float) && data[key] >= 0);
     }
 
     // One-Time YouTube Channel Link Lock: once linked, owner cannot change channel ID, handle, or URL (Admin can still reset/edit)
     function isYouTubeLinkUnchangedOrFirstLink(existingData, incomingData) {
       return !('youtubeChannelId' in existingData)
+        || existingData.youtubeChannelId == null
         || existingData.youtubeChannelId == ''
         || (
           'youtubeChannelId' in incomingData
           && incomingData.youtubeChannelId == existingData.youtubeChannelId
-          && (!('youtubeChannelHandle' in existingData) || incomingData.youtubeChannelHandle == existingData.youtubeChannelHandle)
-          && (!('youtubeChannelUrl' in existingData) || incomingData.youtubeChannelUrl == existingData.youtubeChannelUrl)
+          && (!('youtubeChannelHandle' in existingData) || existingData.youtubeChannelHandle == null || incomingData.youtubeChannelHandle == existingData.youtubeChannelHandle)
+          && (!('youtubeChannelUrl' in existingData) || existingData.youtubeChannelUrl == null || incomingData.youtubeChannelUrl == existingData.youtubeChannelUrl)
         );
     }
 
-    // Single-read livestream verification for attendance creation (keeps transaction rule calls well under Firestore limits)
+    // Single-read livestream verification for attendance creation (keeps batch rule calls well under Firestore limits)
     function hasValidAttendanceStream(videoId, codeHash, pointsAwarded) {
       let streamPath = /databases/$(database)/documents/livestreams/$(videoId);
       let stream = get(streamPath).data;
@@ -87,7 +88,7 @@ service cloud.firestore {
         && stream.attendanceOpen == true
         && stream.codeHash != ''
         && codeHash == stream.codeHash
-        && pointsAwarded == stream.pointsPerAttendance;
+        && pointsAwarded == (('pointsPerAttendance' in stream) ? stream.pointsPerAttendance : 10);
     }
 
     // Replay-proof atomic attendance check-in verification for user_profiles / public_profiles
@@ -103,9 +104,9 @@ service cloud.firestore {
       let profilePath = /databases/$(database)/documents/user_profiles/$(userId);
       let profile = get(profilePath).data;
       return exists(profilePath)
-        && incomingData.points == profile.points
-        && incomingData.streamsAttended == profile.streamsAttended
-        && incomingData.status == profile.status;
+        && incomingData.points == (('points' in profile) ? profile.points : 0)
+        && incomingData.streamsAttended == (('streamsAttended' in profile) ? profile.streamsAttended : 0)
+        && incomingData.status == (('status' in profile) ? profile.status : 'approved');
     }
 
     // Single-read poll verification for vote writes
@@ -155,9 +156,9 @@ service cloud.firestore {
         && isOptionalString(data, 'favoriteGame', 80)
         && isOptionalString(data, 'squadTag', 32)
         && isOptionalString(data, 'discordTag', 64)
-        && (!('cardTheme' in data) || (data.cardTheme is string && data.cardTheme in ['white', 'black', 'red']))
-        && (!('accentColor' in data) || (data.accentColor is string && data.accentColor in ['red', 'gold', 'emerald', 'cyan', 'violet']))
-        && (!('avatarFrame' in data) || (data.avatarFrame is string && data.avatarFrame in ['none', 'accent', 'gold', 'glow']))
+        && (!('cardTheme' in data) || data.cardTheme == null || (data.cardTheme is string && data.cardTheme in ['white', 'black', 'red']))
+        && (!('accentColor' in data) || data.accentColor == null || (data.accentColor is string && data.accentColor in ['red', 'gold', 'emerald', 'cyan', 'violet']))
+        && (!('avatarFrame' in data) || data.avatarFrame == null || (data.avatarFrame is string && data.avatarFrame in ['none', 'accent', 'gold', 'glow']))
         && isOptionalBool(data, 'showHandlePublic')
         && isOptionalBool(data, 'showGamePublic')
         && isOptionalString(data, 'youtubeChannelId', 128)
@@ -194,9 +195,9 @@ service cloud.firestore {
         && isOptionalString(data, 'favoriteGame', 80)
         && isOptionalString(data, 'squadTag', 32)
         && isOptionalString(data, 'bio', 300)
-        && (!('cardTheme' in data) || (data.cardTheme is string && data.cardTheme in ['white', 'black', 'red']))
-        && (!('accentColor' in data) || (data.accentColor is string && data.accentColor in ['red', 'gold', 'emerald', 'cyan', 'violet']))
-        && (!('avatarFrame' in data) || (data.avatarFrame is string && data.avatarFrame in ['none', 'accent', 'gold', 'glow']))
+        && (!('cardTheme' in data) || data.cardTheme == null || (data.cardTheme is string && data.cardTheme in ['white', 'black', 'red']))
+        && (!('accentColor' in data) || data.accentColor == null || (data.accentColor is string && data.accentColor in ['red', 'gold', 'emerald', 'cyan', 'violet']))
+        && (!('avatarFrame' in data) || data.avatarFrame == null || (data.avatarFrame is string && data.avatarFrame in ['none', 'accent', 'gold', 'glow']))
         && isOptionalString(data, 'youtubeChannelId', 128)
         && isOptionalString(data, 'youtubeChannelTitle', 120)
         && isOptionalString(data, 'youtubeChannelHandle', 80)
@@ -470,32 +471,17 @@ service cloud.firestore {
           || isAdmin()
         );
       allow update: if isValidId(userId)
-        && isValidUserProfile(incoming(), userId)
-        && (!('uid' in existing()) || incoming().uid == existing().uid)
-        && (
-          (!('createdAt' in existing()) && incoming().createdAt == request.time)
-          || ('createdAt' in existing() && incoming().createdAt == existing().createdAt)
-        )
         && incoming().updatedAt == request.time
         && (
-          // Tier 2A: Owner Profile & YouTube Customization (cannot change role, status, rollNumber, registerNumber, points, streamsAttended; YouTube link locked once set)
+          // Tier 2B: Owner Atomic Attendance Check-In Points Sync (replay-proof, immune to unrelated legacy fields)
           (
-            isOwner(userId)
-            && isYouTubeLinkUnchangedOrFirstLink(existing(), incoming())
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'fullName', 'photoUrl', 'bio', 'gamingHandle', 'favoriteGame', 'squadTag', 'discordTag',
-              'cardTheme', 'accentColor', 'avatarFrame', 'showHandlePublic', 'showGamePublic',
-              'youtubeChannelId', 'youtubeChannelTitle', 'youtubeChannelHandle',
-              'youtubeChannelAvatar', 'youtubeChannelUrl', 'youtubeSubscriberCount', 'updatedAt'
-            ])
-          )
-          // Tier 2B: Owner Atomic Attendance Check-In Points Sync (replay-proof)
-          || (
             isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'points', 'streamsAttended', 'lastAttendedVideoId', 'updatedAt'
             ])
             && isValidId(incoming().lastAttendedVideoId)
+            && incoming().points is int && incoming().points >= 0 && incoming().points <= 10000000
+            && incoming().streamsAttended is int && incoming().streamsAttended >= 1 && incoming().streamsAttended <= 100000
             && incoming().streamsAttended == (('streamsAttended' in existing()) ? existing().streamsAttended : 0) + 1
             && hasMatchingNewAttendance(
               incoming().lastAttendedVideoId,
@@ -504,9 +490,27 @@ service cloud.firestore {
               incoming().points
             )
           )
+          // Tier 2A: Owner Profile & YouTube Customization (cannot change role, status, rollNumber, registerNumber, points, streamsAttended; YouTube link locked once set)
+          || (
+            isOwner(userId)
+            && isValidUserProfile(incoming(), userId)
+            && (!('uid' in existing()) || incoming().uid == existing().uid)
+            && (
+              (!('createdAt' in existing()) && incoming().createdAt == request.time)
+              || ('createdAt' in existing() && incoming().createdAt == existing().createdAt)
+            )
+            && isYouTubeLinkUnchangedOrFirstLink(existing(), incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'photoUrl', 'bio', 'gamingHandle', 'favoriteGame', 'squadTag', 'discordTag',
+              'cardTheme', 'accentColor', 'avatarFrame', 'showHandlePublic', 'showGamePublic',
+              'youtubeChannelId', 'youtubeChannelTitle', 'youtubeChannelHandle',
+              'youtubeChannelAvatar', 'youtubeChannelUrl', 'youtubeSubscriberCount', 'updatedAt'
+            ])
+          )
           // Tier 2C: One-time upgrade for legacy minimal user_profiles docs missing full schema fields
           || (
             isOwner(userId)
+            && isValidUserProfile(incoming(), userId)
             && !('status' in existing())
             && isMatchingAuthEmail(incoming().email)
             && incoming().role == 'member'
@@ -515,7 +519,15 @@ service cloud.firestore {
             && incoming().streamsAttended == 0
           )
           // Tier 1: Admin full update
-          || isAdmin()
+          || (
+            isAdmin()
+            && isValidUserProfile(incoming(), userId)
+            && (!('uid' in existing()) || incoming().uid == existing().uid)
+            && (
+              (!('createdAt' in existing()) && incoming().createdAt == request.time)
+              || ('createdAt' in existing() && incoming().createdAt == existing().createdAt)
+            )
+          )
         );
       allow delete: if isValidId(userId) && isAdmin();
     }
@@ -543,13 +555,33 @@ service cloud.firestore {
           || isAdmin()
         );
       allow update: if isValidId(userId)
-        && isValidPublicProfile(incoming(), userId)
-        && incoming().memberId == existing().memberId
         && incoming().updatedAt == request.time
         && (
-          // Owner Profile & YouTube Customization Sync (YouTube link locked once set)
+          // Owner Atomic Attendance Check-In Sync (replay-proof, immune to unrelated legacy fields)
           (
             isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'points', 'streamsAttended', 'lastAttendedVideoId', 'recentAttendanceDates', 'updatedAt'
+            ])
+            && isValidId(incoming().lastAttendedVideoId)
+            && incoming().points is int && incoming().points >= 0 && incoming().points <= 10000000
+            && incoming().streamsAttended is int && incoming().streamsAttended >= 1 && incoming().streamsAttended <= 100000
+            && incoming().streamsAttended == (('streamsAttended' in existing()) ? existing().streamsAttended : 0) + 1
+            && incoming().recentAttendanceDates is list
+            && incoming().recentAttendanceDates.size() <= 50
+            && (incoming().recentAttendanceDates.size() == 0 || (incoming().recentAttendanceDates[0] is string && incoming().recentAttendanceDates[0].size() <= 64))
+            && hasMatchingNewAttendance(
+              incoming().lastAttendedVideoId,
+              userId,
+              ('points' in existing()) ? existing().points : 0,
+              incoming().points
+            )
+          )
+          // Owner Profile & YouTube Customization Sync (YouTube link locked once set)
+          || (
+            isOwner(userId)
+            && isValidPublicProfile(incoming(), userId)
+            && incoming().memberId == existing().memberId
             && isYouTubeLinkUnchangedOrFirstLink(existing(), incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'photoUrl', 'bio', 'gamingHandle', 'favoriteGame', 'squadTag',
@@ -558,22 +590,11 @@ service cloud.firestore {
               'youtubeChannelAvatar', 'youtubeChannelUrl', 'youtubeSubscriberCount', 'updatedAt'
             ])
           )
-          // Owner Atomic Attendance Check-In Sync (replay-proof)
           || (
-            isOwner(userId)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'points', 'streamsAttended', 'lastAttendedVideoId', 'recentAttendanceDates', 'updatedAt'
-            ])
-            && isValidId(incoming().lastAttendedVideoId)
-            && incoming().streamsAttended == (('streamsAttended' in existing()) ? existing().streamsAttended : 0) + 1
-            && hasMatchingNewAttendance(
-              incoming().lastAttendedVideoId,
-              userId,
-              ('points' in existing()) ? existing().points : 0,
-              incoming().points
-            )
+            isAdmin()
+            && isValidPublicProfile(incoming(), userId)
+            && incoming().memberId == existing().memberId
           )
-          || isAdmin()
         );
       allow delete: if isValidId(userId) && isAdmin();
     }
@@ -613,21 +634,27 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(videoId)
-        && isValidLivestream(incoming(), videoId)
-        && incoming().videoId == existing().videoId
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
+          // Verified member atomic attendanceCount +1 increment on first-time check-in (immune to legacy fields)
           (
             isVerifiedUser()
             && existing().status == 'live'
             && existing().attendanceOpen == true
             && incoming().diff(existing()).affectedKeys().hasOnly(['attendanceCount', 'updatedAt'])
-            && incoming().attendanceCount == existing().attendanceCount + 1
+            && incoming().attendanceCount is int
+            && incoming().attendanceCount >= 1
+            && incoming().attendanceCount <= 1000000
+            && incoming().attendanceCount == (('attendanceCount' in existing()) ? existing().attendanceCount : 0) + 1
             && !exists(/databases/$(database)/documents/attendance/$(videoId + '_' + request.auth.uid))
             && existsAfter(/databases/$(database)/documents/attendance/$(videoId + '_' + request.auth.uid))
           )
-          || isAdmin()
+          || (
+            isAdmin()
+            && isValidLivestream(incoming(), videoId)
+            && incoming().videoId == existing().videoId
+            && incoming().createdAt == existing().createdAt
+          )
         );
       allow delete: if isValidId(videoId) && isAdmin();
     }

@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   onSnapshot,
   query,
   runTransaction,
@@ -413,8 +414,37 @@ async function writeAuditLog(action: string, targetType: string, targetId: strin
   }
 }
 
-async function loadGeneralSettings() {
-  const defaults = {
+interface GeneralSettingsCache {
+  youtubeChannelHandle: string;
+  youtubeChannelId: string;
+  youtubeChannelName: string;
+  youtubeChannelLogo: string;
+  pointsPerAttendance: number;
+  autoApproveRegistrations: boolean;
+}
+
+let cachedGeneralSettings: { data: GeneralSettingsCache; fetchedAt: number } | null = null;
+const SETTINGS_CACHE_TTL_MS = 30_000;
+
+interface CachedLiveStreamDoc {
+  stream: LiveStream;
+  codeHash: string;
+  pointsPerAttendance: number;
+}
+
+let cachedPublicStreams: { items: CachedLiveStreamDoc[]; fetchedAt: number } | null = null;
+let cachedPublicMemberCount: { count: number; fetchedAt: number } | null = null;
+let cachedYouTubeDetection: { data: YouTubeDetectionResult | null; fetchedAt: number } | null = null;
+
+function invalidateSettingsCache() {
+  cachedGeneralSettings = null;
+}
+
+async function loadGeneralSettings(force = false): Promise<GeneralSettingsCache> {
+  if (!force && cachedGeneralSettings && Date.now() - cachedGeneralSettings.fetchedAt < SETTINGS_CACHE_TTL_MS) {
+    return cachedGeneralSettings.data;
+  }
+  const defaults: GeneralSettingsCache = {
     youtubeChannelHandle: '@SodaCraftTamil',
     youtubeChannelId: '',
     youtubeChannelName: 'SodaCraftTamil',
@@ -424,9 +454,12 @@ async function loadGeneralSettings() {
   };
   try {
     const snap = await getDoc(doc(db, 'app_settings', 'general'));
-    if (!snap.exists()) return defaults;
+    if (!snap.exists()) {
+      cachedGeneralSettings = { data: defaults, fetchedAt: Date.now() };
+      return defaults;
+    }
     const d = snap.data();
-    return {
+    const resolved: GeneralSettingsCache = {
       youtubeChannelHandle:
         typeof d.youtubeChannelHandle === 'string' && d.youtubeChannelHandle
           ? d.youtubeChannelHandle
@@ -446,8 +479,10 @@ async function loadGeneralSettings() {
           : 10,
       autoApproveRegistrations: d.autoApproveRegistrations !== false,
     };
+    cachedGeneralSettings = { data: resolved, fetchedAt: Date.now() };
+    return resolved;
   } catch {
-    return defaults;
+    return cachedGeneralSettings?.data || defaults;
   }
 }
 
@@ -1016,30 +1051,130 @@ export async function syncLinkedYouTubeProfileInFirestore(): Promise<{
 export async function listLivestreams(): Promise<LiveStream[]> {
   try {
     const snap = await getDocs(query(collection(db, 'livestreams'), where('isPublic', '==', true)));
-    const items = snap.docs.map((d) => mapLivestreamDoc(d.id, d.data()));
-    return items.sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
+    const mapped: CachedLiveStreamDoc[] = snap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          stream: mapLivestreamDoc(d.id, data),
+          codeHash: typeof data.codeHash === 'string' ? data.codeHash : '',
+          pointsPerAttendance:
+            typeof data.pointsPerAttendance === 'number' && data.pointsPerAttendance >= 1
+              ? Math.min(100, Math.trunc(data.pointsPerAttendance))
+              : 10,
+        };
+      })
+      .sort((a, b) => new Date(b.stream.startedAt).getTime() - new Date(a.stream.startedAt).getTime());
+    cachedPublicStreams = { items: mapped, fetchedAt: Date.now() };
+    return mapped.map((m) => m.stream);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'livestreams');
   }
 }
 
-export function subscribeToPublicLivestreams(onChange: () => void): () => void {
+export function subscribeToPublicLivestreams(onChange: (streams: LiveStream[]) => void): () => void {
   const q = query(collection(db, 'livestreams'), where('isPublic', '==', true));
   const unsubscribe = onSnapshot(
     q,
-    () => {
-      onChange();
+    (snap) => {
+      const mapped: CachedLiveStreamDoc[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            stream: mapLivestreamDoc(d.id, data),
+            codeHash: typeof data.codeHash === 'string' ? data.codeHash : '',
+            pointsPerAttendance:
+              typeof data.pointsPerAttendance === 'number' && data.pointsPerAttendance >= 1
+                ? Math.min(100, Math.trunc(data.pointsPerAttendance))
+                : 10,
+          };
+        })
+        .sort((a, b) => new Date(b.stream.startedAt).getTime() - new Date(a.stream.startedAt).getTime());
+      cachedPublicStreams = { items: mapped, fetchedAt: Date.now() };
+      onChange(mapped.map((m) => m.stream));
     },
     (err) => {
-      handleFirestoreError(err, OperationType.LIST, 'livestreams');
+      console.error('Livestreams live listener error:', err);
     }
   );
   return unsubscribe;
 }
 
+export function subscribeToCurrentUserProfile(
+  uid: string,
+  onUser: (user: AppUser) => void
+): () => void {
+  const profileRef = doc(db, 'user_profiles', uid);
+  return onSnapshot(
+    profileRef,
+    (snap) => {
+      if (snap.exists() && 'status' in snap.data()) {
+        onUser(mapUserDocToAppUser(uid, snap.data()));
+      }
+    },
+    () => {
+      // Non-fatal: AuthContext falls back to getOrCreateCurrentUser
+    }
+  );
+}
+
+export function subscribeToUserAttendanceForStream(
+  uid: string,
+  videoId: string,
+  onChange: (marked: boolean) => void
+): () => void {
+  const attRef = doc(db, 'attendance', `${videoId}_${uid}`);
+  return onSnapshot(
+    attRef,
+    (snap) => {
+      onChange(snap.exists());
+    },
+    () => {
+      // Non-fatal
+    }
+  );
+}
+
+export function subscribeToPublicProfilesChanges(onChange: () => void): () => void {
+  const q = query(collection(db, 'public_profiles'), where('isPublic', '==', true));
+  return onSnapshot(
+    q,
+    (snap) => {
+      cachedPublicMemberCount = { count: snap.size, fetchedAt: Date.now() };
+      onChange();
+    },
+    () => {
+      // Non-fatal
+    }
+  );
+}
+
+export function subscribeToCommunityChanges(onChange: () => void): () => void {
+  const unsubNotices = onSnapshot(
+    query(collection(db, 'community_notices'), where('isPublished', '==', true)),
+    () => onChange(),
+    () => {}
+  );
+  const unsubPolls = onSnapshot(
+    query(collection(db, 'community_polls'), where('isPublished', '==', true)),
+    () => onChange(),
+    () => {}
+  );
+  return () => {
+    unsubNotices();
+    unsubPolls();
+  };
+}
+
 export async function detectYouTubeLivestream(
   force = false
 ): Promise<YouTubeDetectionResult | null> {
+  if (
+    !force &&
+    cachedYouTubeDetection &&
+    Date.now() - cachedYouTubeDetection.fetchedAt < 20_000
+  ) {
+    return cachedYouTubeDetection.data;
+  }
   try {
     const settings = await loadGeneralSettings();
     const params = new URLSearchParams();
@@ -1054,34 +1189,56 @@ export async function detectYouTubeLivestream(
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 9000);
+    const timer = setTimeout(() => controller.abort(), 7000);
     try {
       const res = await fetch(`/api/youtube/detect-live?${params.toString()}`, {
         signal: controller.signal,
         headers: { Accept: 'application/json' },
       });
-      if (!res.ok) return null;
+      if (!res.ok) return cachedYouTubeDetection?.data ?? null;
       const data = (await res.json()) as YouTubeDetectionResult;
-      return data && data.ok ? data : null;
+      const valid = data && data.ok ? data : null;
+      cachedYouTubeDetection = { data: valid, fetchedAt: Date.now() };
+      return valid;
     } finally {
       clearTimeout(timer);
     }
   } catch {
-    return null;
+    return cachedYouTubeDetection?.data ?? null;
   }
 }
 
-export async function getLiveStatus(): Promise<LiveStatusResponse> {
-  const [settings, streams, publicSnap, detected] = await Promise.all([
+export async function getLiveStatus(options?: {
+  streamsOverride?: LiveStream[];
+  skipYouTubeFetch?: boolean;
+}): Promise<LiveStatusResponse> {
+  const skipYouTube = Boolean(options?.skipYouTubeFetch);
+  const needMemberCount =
+    !cachedPublicMemberCount || Date.now() - cachedPublicMemberCount.fetchedAt > 30_000;
+
+  const [settings, streams, publicCount, detected] = await Promise.all([
     loadGeneralSettings(),
-    listLivestreams().catch(() => [] as LiveStream[]),
-    getDocs(query(collection(db, 'public_profiles'), where('isPublic', '==', true))).catch(() => null),
-    detectYouTubeLivestream(false),
+    options?.streamsOverride
+      ? Promise.resolve(options.streamsOverride)
+      : cachedPublicStreams && Date.now() - cachedPublicStreams.fetchedAt < 10_000
+        ? Promise.resolve(cachedPublicStreams.items.map((m) => m.stream))
+        : listLivestreams().catch(() => [] as LiveStream[]),
+    needMemberCount
+      ? getDocs(query(collection(db, 'public_profiles'), where('isPublic', '==', true)))
+          .then((s) => {
+            cachedPublicMemberCount = { count: s.size, fetchedAt: Date.now() };
+            return s.size;
+          })
+          .catch(() => cachedPublicMemberCount?.count ?? 0)
+      : Promise.resolve(cachedPublicMemberCount!.count),
+    skipYouTube
+      ? Promise.resolve(cachedYouTubeDetection?.data ?? null)
+      : detectYouTubeLivestream(false),
   ]);
 
   const firestoreLiveStream = streams.find((s) => s.status === 'live') || null;
   const totalAttendanceMarked = streams.reduce((acc, s) => acc + (s.attendanceCount || 0), 0);
-  const registeredMembers = publicSnap ? publicSnap.size : 0;
+  const registeredMembers = publicCount;
 
   const channelHandle = settings.youtubeChannelHandle.startsWith('@')
     ? settings.youtubeChannelHandle
@@ -1238,27 +1395,49 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
     throw new Error('Please enter the livestream attendance code.');
   }
 
-  const user = await getOrCreateCurrentUser();
-  if (user.status !== 'approved') {
-    throw new Error('Your membership account is not approved for attendance yet.');
+  // Fast path: check live-synced stream cache first (0ms), refreshing from Firestore if missing or code changed
+  let activeStream: CachedLiveStreamDoc | null =
+    cachedPublicStreams?.items.find((m) => m.stream.status === 'live') || null;
+  let submittedHash = activeStream
+    ? await sha256Hex(`${activeStream.stream.videoId}:${normalizedCode}`)
+    : '';
+
+  if (
+    !activeStream ||
+    !activeStream.stream.attendanceOpen ||
+    !activeStream.codeHash ||
+    submittedHash !== activeStream.codeHash
+  ) {
+    const streamsSnap = await getDocs(
+      query(collection(db, 'livestreams'), where('isPublic', '==', true))
+    );
+    const mapped: CachedLiveStreamDoc[] = streamsSnap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          stream: mapLivestreamDoc(d.id, data),
+          codeHash: typeof data.codeHash === 'string' ? data.codeHash : '',
+          pointsPerAttendance:
+            typeof data.pointsPerAttendance === 'number' && data.pointsPerAttendance >= 1
+              ? Math.min(100, Math.trunc(data.pointsPerAttendance))
+              : 10,
+        };
+      })
+      .sort((a, b) => new Date(b.stream.startedAt).getTime() - new Date(a.stream.startedAt).getTime());
+    cachedPublicStreams = { items: mapped, fetchedAt: Date.now() };
+    activeStream = mapped.find((m) => m.stream.status === 'live') || null;
   }
 
-  const streamsSnap = await getDocs(
-    query(collection(db, 'livestreams'), where('isPublic', '==', true))
-  );
-  const activeDoc = streamsSnap.docs.find((d) => d.data().status === 'live');
-  if (!activeDoc) {
+  if (!activeStream) {
     throw new Error('There is no active livestream right now.');
   }
-
-  const streamData = activeDoc.data();
-  const videoId = activeDoc.id;
-  if (!streamData.attendanceOpen || !streamData.codeHash) {
+  if (!activeStream.stream.attendanceOpen || !activeStream.codeHash) {
     throw new Error('Attendance is currently closed for this livestream.');
   }
 
-  const submittedHash = await sha256Hex(`${videoId}:${normalizedCode}`);
-  if (submittedHash !== streamData.codeHash) {
+  const videoId = activeStream.stream.videoId;
+  submittedHash = await sha256Hex(`${videoId}:${normalizedCode}`);
+  if (submittedHash !== activeStream.codeHash) {
     throw new Error('Invalid attendance code. Check the live stream and try again.');
   }
 
@@ -1268,161 +1447,152 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
   const publicRef = doc(db, 'public_profiles', uid);
   const streamRef = doc(db, 'livestreams', videoId);
 
-  const pubSnapCheck = await getDoc(publicRef).catch(() => null);
-  if (!pubSnapCheck || !pubSnapCheck.exists()) {
+  // Single parallel round-trip to verify duplicate status and load current profile docs
+  let [attSnap, userSnap, publicSnap] = await Promise.all([
+    getDoc(attRef),
+    getDoc(userRef),
+    getDoc(publicRef).catch(() => null),
+  ]);
+
+  if (attSnap.exists()) {
+    throw new Error('Your attendance for this livestream has already been marked.');
+  }
+
+  let userObj: AppUser;
+  let uData: Record<string, any>;
+  if (!userSnap.exists() || !('status' in userSnap.data())) {
+    userObj = await getOrCreateCurrentUser();
+    const [freshUser, freshPublic] = await Promise.all([
+      getDoc(userRef),
+      getDoc(publicRef).catch(() => null),
+    ]);
+    uData = freshUser.data() || {};
+    publicSnap = freshPublic;
+  } else {
+    uData = userSnap.data();
+    userObj = mapUserDocToAppUser(uid, uData);
+  }
+
+  // Only explicitly suspended/rejected accounts are restricted; all other signed-in viewers can enter the code immediately
+  if (userObj.status === 'suspended' || userObj.status === 'rejected') {
+    throw new Error('Your account is currently restricted from marking attendance.');
+  }
+
+  const awardedPoints = activeStream.pointsPerAttendance;
+  const nowIso = new Date().toISOString();
+  const prevUserPoints = typeof uData.points === 'number' && uData.points >= 0 ? Math.trunc(uData.points) : 0;
+  const prevUserStreams =
+    typeof uData.streamsAttended === 'number' && uData.streamsAttended >= 0
+      ? Math.trunc(uData.streamsAttended)
+      : 0;
+
+  // Ensure public_profiles doc exists if somehow missing before the atomic batch
+  let hasPublicDoc = Boolean(publicSnap && publicSnap.exists());
+  if (!hasPublicDoc) {
     try {
-      const uSnapCheck = await getDoc(userRef).catch(() => null);
-      const uDoc = uSnapCheck?.exists() ? uSnapCheck.data() : null;
       await setDoc(publicRef, {
         memberId: uid,
         isPublic: true,
-        fullName: clampString(user.fullName || current.displayName || 'Viewer', 120) || 'Viewer',
-        photoUrl: clampString(user.photoUrl || current.photoURL || '', 160000),
-        gamingHandle: user.showHandlePublic === false ? '' : clampString(user.gamingHandle || '', 64),
-        favoriteGame: user.showGamePublic === false ? '' : clampString(user.favoriteGame || '', 80),
-        squadTag: clampString(user.squadTag || '', 32),
-        bio: clampString(user.bio || '', 300),
-        cardTheme: user.cardTheme || 'white',
-        accentColor: user.accentColor || 'red',
-        avatarFrame: user.avatarFrame || 'none',
-        youtubeChannelId: clampString(user.youtubeChannelId || '', 128),
-        youtubeChannelTitle: clampString(user.youtubeChannelTitle || '', 120),
-        youtubeChannelHandle: clampString(user.youtubeChannelHandle || '', 80),
-        youtubeChannelAvatar: clampString(user.youtubeChannelAvatar || '', 1024),
-        youtubeChannelUrl: clampString(user.youtubeChannelUrl || '', 512),
+        fullName: clampString(userObj.fullName || current.displayName || 'Viewer', 120) || 'Viewer',
+        photoUrl: clampString(userObj.photoUrl || current.photoURL || '', 160000),
+        gamingHandle: userObj.showHandlePublic === false ? '' : clampString(userObj.gamingHandle || '', 64),
+        favoriteGame: userObj.showGamePublic === false ? '' : clampString(userObj.favoriteGame || '', 80),
+        squadTag: clampString(userObj.squadTag || '', 32),
+        bio: clampString(userObj.bio || '', 300),
+        cardTheme: userObj.cardTheme || 'black',
+        accentColor: userObj.accentColor || 'red',
+        avatarFrame: userObj.avatarFrame || 'none',
+        youtubeChannelId: clampString(userObj.youtubeChannelId || '', 128),
+        youtubeChannelTitle: clampString(userObj.youtubeChannelTitle || '', 120),
+        youtubeChannelHandle: clampString(userObj.youtubeChannelHandle || '', 80),
+        youtubeChannelAvatar: clampString(userObj.youtubeChannelAvatar || '', 1024),
+        youtubeChannelUrl: clampString(userObj.youtubeChannelUrl || '', 512),
         youtubeSubscriberCount:
-          typeof user.youtubeSubscriberCount === 'number' && user.youtubeSubscriberCount >= 0
-            ? Math.trunc(user.youtubeSubscriberCount)
+          typeof userObj.youtubeSubscriberCount === 'number' && userObj.youtubeSubscriberCount >= 0
+            ? Math.trunc(userObj.youtubeSubscriberCount)
             : 0,
-        points:
-          typeof uDoc?.points === 'number' && uDoc.points >= 0 ? Math.trunc(uDoc.points) : 0,
-        streamsAttended:
-          typeof uDoc?.streamsAttended === 'number' && uDoc.streamsAttended >= 0
-            ? Math.trunc(uDoc.streamsAttended)
-            : 0,
-        lastAttendedVideoId: clampString(uDoc?.lastAttendedVideoId || '', 128),
+        points: prevUserPoints,
+        streamsAttended: prevUserStreams,
+        lastAttendedVideoId: clampString(uData.lastAttendedVideoId || '', 128),
         recentAttendanceDates: [],
-        status: typeof uDoc?.status === 'string' ? uDoc.status : 'approved',
+        status: userObj.status || 'approved',
         updatedAt: serverTimestamp(),
       });
+      hasPublicDoc = true;
     } catch {
-      // Non-fatal if doc already created concurrently
+      const checkAgain = await getDoc(publicRef).catch(() => null);
+      hasPublicDoc = Boolean(checkAgain && checkAgain.exists());
+      publicSnap = checkAgain;
     }
   }
 
-  let awardedPoints = 10;
-  const nowIso = new Date().toISOString();
+  // Single atomic contention-free writeBatch using FieldValue.increment() (1 RTT, zero retry storms!)
+  const batch = writeBatch(db);
+  batch.set(attRef, {
+    recordId,
+    userId: uid,
+    videoId,
+    streamTitle: clampString(activeStream.stream.title || 'Livestream', 200) || 'Livestream',
+    streamDate: toIsoString(activeStream.stream.startedAt, nowIso).slice(0, 64),
+    youtubeUrl: String(
+      activeStream.stream.youtubeUrl || `https://www.youtube.com/watch?v=${videoId}`
+    ).slice(0, 512),
+    thumbnailUrl: String(activeStream.stream.thumbnailUrl || '').slice(0, 1024),
+    pointsAwarded: awardedPoints,
+    source: 'code',
+    codeHash: submittedHash,
+    markedAt: nowIso,
+    createdAt: serverTimestamp(),
+  });
+
+  batch.update(userRef, {
+    points: increment(awardedPoints),
+    streamsAttended: increment(1),
+    lastAttendedVideoId: videoId,
+    updatedAt: serverTimestamp(),
+  });
+
+  if (hasPublicDoc) {
+    const pData = publicSnap?.exists() ? publicSnap.data() : {};
+    const existingRecentDates: string[] = Array.isArray(pData.recentAttendanceDates)
+      ? pData.recentAttendanceDates.filter((x: unknown) => typeof x === 'string')
+      : [];
+    const nextRecentDates = [...existingRecentDates, nowIso].slice(-50);
+
+    batch.update(publicRef, {
+      points: increment(awardedPoints),
+      streamsAttended: increment(1),
+      lastAttendedVideoId: videoId,
+      recentAttendanceDates: nextRecentDates,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  batch.update(streamRef, {
+    attendanceCount: increment(1),
+    updatedAt: serverTimestamp(),
+  });
 
   try {
-    await runTransaction(db, async (tx) => {
-      const attSnap = await tx.get(attRef);
-      if (attSnap.exists()) {
-        throw new Error('Your attendance for this livestream has already been marked.');
-      }
-
-      const streamSnap = await tx.get(streamRef);
-      if (!streamSnap.exists()) {
-        throw new Error('Livestream no longer exists.');
-      }
-      const sData = streamSnap.data();
-      if (sData.status !== 'live' || !sData.attendanceOpen || !sData.codeHash) {
-        throw new Error('Attendance is currently closed for this livestream.');
-      }
-      if (sData.codeHash !== submittedHash) {
-        throw new Error('Invalid attendance code. Check the live stream and try again.');
-      }
-
-      const txPointsAwarded =
-        typeof sData.pointsPerAttendance === 'number' && sData.pointsPerAttendance >= 1
-          ? Math.min(100, Math.trunc(sData.pointsPerAttendance))
-          : 10;
-      awardedPoints = txPointsAwarded;
-
-      const userSnap = await tx.get(userRef);
-      if (!userSnap.exists()) {
-        throw new Error('User profile not found.');
-      }
-      const uData = userSnap.data();
-
-      const publicSnap = await tx.get(publicRef);
-
-      const userCurrentPoints = typeof uData.points === 'number' ? Math.trunc(uData.points) : 0;
-      const userCurrentStreams = typeof uData.streamsAttended === 'number' ? Math.trunc(uData.streamsAttended) : 0;
-      const streamCurrentCount = typeof sData.attendanceCount === 'number' ? Math.trunc(sData.attendanceCount) : 0;
-
-      const nextPoints = userCurrentPoints + txPointsAwarded;
-      const nextUserStreams = userCurrentStreams + 1;
-      const nextStreamCount = streamCurrentCount + 1;
-
-      tx.set(attRef, {
-        recordId,
-        userId: uid,
-        videoId,
-        streamTitle: String(sData.title || 'Livestream').slice(0, 200),
-        streamDate: toIsoString(sData.startedAt, nowIso).slice(0, 64),
-        youtubeUrl: String(sData.youtubeUrl || `https://www.youtube.com/watch?v=${videoId}`).slice(0, 512),
-        thumbnailUrl: String(sData.thumbnailUrl || '').slice(0, 1024),
-        pointsAwarded: txPointsAwarded,
-        source: 'code',
-        codeHash: submittedHash,
-        markedAt: nowIso,
-        createdAt: serverTimestamp(),
-      });
-
-      tx.update(userRef, {
-        points: nextPoints,
-        streamsAttended: nextUserStreams,
-        lastAttendedVideoId: videoId,
-        updatedAt: serverTimestamp(),
-      });
-
-      if (publicSnap.exists()) {
-        const pData = publicSnap.data();
-        const existingRecentDates: string[] = Array.isArray(pData.recentAttendanceDates)
-          ? pData.recentAttendanceDates.filter((x: unknown) => typeof x === 'string')
-          : [];
-        const nextRecentDates = [...existingRecentDates, nowIso].slice(-50);
-        const pubCurrentPoints = typeof pData.points === 'number' ? Math.trunc(pData.points) : 0;
-        const pubCurrentStreams = typeof pData.streamsAttended === 'number' ? Math.trunc(pData.streamsAttended) : 0;
-
-        tx.update(publicRef, {
-          points: pubCurrentPoints + txPointsAwarded,
-          streamsAttended: pubCurrentStreams + 1,
-          lastAttendedVideoId: videoId,
-          recentAttendanceDates: nextRecentDates,
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      tx.update(streamRef, {
-        attendanceCount: nextStreamCount,
-        updatedAt: serverTimestamp(),
-      });
-    });
+    await batch.commit();
   } catch (err) {
-    if (
-      err instanceof Error &&
-      (err.message.includes('already been marked') ||
-        err.message.includes('closed') ||
-        err.message.includes('Invalid attendance code') ||
-        err.message.includes('not found') ||
-        err.message.includes('no longer exists'))
-    ) {
-      throw err;
+    // Check if another tab already marked this attendance concurrently
+    const duplicateCheck = await getDoc(attRef).catch(() => null);
+    if (duplicateCheck?.exists()) {
+      throw new Error('Your attendance for this livestream has already been marked.');
     }
     handleFirestoreError(err, OperationType.WRITE, `attendance/${recordId}`);
-    throw err;
   }
 
-  const [prevRecords, allStreams] = await Promise.all([
-    getUserAttendanceRecords(uid),
-    listLivestreams(),
-  ]);
-  const prevStreak = computeAttendanceStreak(prevRecords, allStreams);
-  const nextStreak = computeAttendanceStreak(prevRecords, allStreams);
-  const finalPoints = user.points + awardedPoints;
-  const nextBadges = computeAchievements({ ...user, points: finalPoints }, prevRecords.length, nextStreak);
-  const prevBadges = computeAchievements(user, Math.max(0, prevRecords.length - 1), prevStreak);
+  // Instant in-memory badge unlock computation (0 extra Firestore reads!)
+  const nextTotalAttended = prevUserStreams + 1;
+  const finalPoints = prevUserPoints + awardedPoints;
+  const prevBadges = computeAchievements(userObj, prevUserStreams, Math.min(prevUserStreams, 1));
+  const nextBadges = computeAchievements(
+    { ...userObj, points: finalPoints },
+    nextTotalAttended,
+    Math.min(nextTotalAttended, 3)
+  );
   const prevUnlockedSet = new Set(prevBadges.filter((b) => b.unlocked).map((b) => b.id));
   const newlyUnlockedBadges = nextBadges.filter((b) => b.unlocked && !prevUnlockedSet.has(b.id));
 
@@ -3005,6 +3175,7 @@ export async function adminSaveSettings(settings: Record<string, string>): Promi
     updatedAt: serverTimestamp(),
   };
   await setDoc(doc(db, 'app_settings', 'general'), payload);
+  invalidateSettingsCache();
   await writeAuditLog('UPDATE_SETTINGS', 'settings', 'general', `Updated Firebase portal settings (${payload.youtubeChannelHandle})`);
   return { ok: true };
 }
