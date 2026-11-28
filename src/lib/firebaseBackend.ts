@@ -81,6 +81,20 @@ function clampString(val: unknown, maxLen: number): string {
   return val.trim().slice(0, maxLen);
 }
 
+type BatchOp = (batch: ReturnType<typeof writeBatch>) => void;
+
+async function commitChunkedOps(ops: BatchOp[], chunkSize = 400): Promise<void> {
+  if (ops.length === 0) return;
+  for (let i = 0; i < ops.length; i += chunkSize) {
+    const batch = writeBatch(db);
+    const slice = ops.slice(i, i + chunkSize);
+    for (const op of slice) {
+      op(batch);
+    }
+    await batch.commit();
+  }
+}
+
 function buildSafeFullName(rawName: string | null | undefined, email: string): string {
   const emailFallback = (email.split('@')[0] || 'Member').trim();
   const candidate = (rawName || '').trim() || emailFallback || 'Member';
@@ -563,13 +577,16 @@ export async function getOrCreateCurrentUser(): Promise<AppUser> {
     };
 
     try {
+      const existingPublic = await getDoc(publicRef).catch(() => null);
       const batch = writeBatch(db);
       if (snap.exists()) {
         batch.update(profileRef, profilePayload);
       } else {
         batch.set(profileRef, profilePayload);
       }
-      batch.set(publicRef, publicPayload);
+      if (!existingPublic?.exists()) {
+        batch.set(publicRef, publicPayload);
+      }
       await batch.commit();
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `user_profiles/${uid}`);
@@ -651,6 +668,8 @@ export async function updateCurrentUserProfile(input: ProfileCustomizationPayloa
       ? input.avatarFrame
       : 'none';
 
+  const publicRef = doc(db, 'public_profiles', uid);
+  const publicSnap = await getDoc(publicRef).catch(() => null);
   const batch = writeBatch(db);
   batch.update(doc(db, 'user_profiles', uid), {
     fullName,
@@ -667,18 +686,20 @@ export async function updateCurrentUserProfile(input: ProfileCustomizationPayloa
     showGamePublic: Boolean(input.showGamePublic),
     updatedAt: serverTimestamp(),
   });
-  batch.update(doc(db, 'public_profiles', uid), {
-    fullName,
-    photoUrl,
-    gamingHandle: input.showHandlePublic ? gamingHandle : '',
-    favoriteGame: input.showGamePublic ? favoriteGame : '',
-    squadTag,
-    bio,
-    cardTheme,
-    accentColor,
-    avatarFrame,
-    updatedAt: serverTimestamp(),
-  });
+  if (publicSnap?.exists()) {
+    batch.update(publicRef, {
+      fullName,
+      photoUrl,
+      gamingHandle: input.showHandlePublic ? gamingHandle : '',
+      favoriteGame: input.showGamePublic ? favoriteGame : '',
+      squadTag,
+      bio,
+      cardTheme,
+      accentColor,
+      avatarFrame,
+      updatedAt: serverTimestamp(),
+    });
+  }
 
   try {
     await batch.commit();
@@ -863,9 +884,13 @@ export async function linkYouTubeChannelInFirestore(channelInput: string): Promi
     updatedAt: serverTimestamp(),
   };
 
+  const publicRef = doc(db, 'public_profiles', uid);
+  const publicSnap = await getDoc(publicRef).catch(() => null);
   const batch = writeBatch(db);
   batch.update(doc(db, 'user_profiles', uid), syncedFields);
-  batch.update(doc(db, 'public_profiles', uid), syncedFields);
+  if (publicSnap?.exists()) {
+    batch.update(publicRef, syncedFields);
+  }
 
   try {
     await batch.commit();
@@ -920,9 +945,13 @@ export async function syncLinkedYouTubeProfileInFirestore(): Promise<{
     updatedAt: serverTimestamp(),
   };
 
+  const publicRef = doc(db, 'public_profiles', uid);
+  const publicSnap = await getDoc(publicRef).catch(() => null);
   const batch = writeBatch(db);
   batch.update(doc(db, 'user_profiles', uid), syncPatch);
-  batch.update(doc(db, 'public_profiles', uid), syncPatch);
+  if (publicSnap?.exists()) {
+    batch.update(publicRef, syncPatch);
+  }
 
   try {
     await batch.commit();
@@ -1195,38 +1224,43 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
   const publicRef = doc(db, 'public_profiles', uid);
   const streamRef = doc(db, 'livestreams', videoId);
 
-  const pubSnapCheck = await getDoc(publicRef);
-  if (!pubSnapCheck.exists()) {
-    await setDoc(publicRef, {
-      memberId: uid,
-      isPublic: true,
-      fullName: user.fullName || current.displayName || 'Viewer',
-      photoUrl: user.photoUrl || current.photoURL || '',
-      gamingHandle: user.gamingHandle || '',
-      favoriteGame: user.favoriteGame || '',
-      squadTag: user.squadTag || '',
-      bio: user.bio || '',
-      cardTheme: user.cardTheme || 'white',
-      accentColor: user.accentColor || 'red',
-      avatarFrame: user.avatarFrame || 'none',
-      youtubeChannelId: user.youtubeChannelId || '',
-      youtubeChannelTitle: user.youtubeChannelTitle || '',
-      youtubeChannelHandle: user.youtubeChannelHandle || '',
-      youtubeChannelAvatar: user.youtubeChannelAvatar || '',
-      youtubeChannelUrl: user.youtubeChannelUrl || '',
-      youtubeSubscriberCount: user.youtubeSubscriberCount || 0,
-      points: user.points || 0,
-      streamsAttended: Number((user as any).streamsAttended || 0),
-      recentAttendanceDates: [],
-      status: 'approved',
-      updatedAt: serverTimestamp(),
-    }, { merge: true });
+  const pubSnapCheck = await getDoc(publicRef).catch(() => null);
+  if (!pubSnapCheck || !pubSnapCheck.exists()) {
+    try {
+      await setDoc(publicRef, {
+        memberId: uid,
+        isPublic: true,
+        fullName: clampString(user.fullName || current.displayName || 'Viewer', 120) || 'Viewer',
+        photoUrl: clampString(user.photoUrl || current.photoURL || '', 160000),
+        gamingHandle: user.showHandlePublic === false ? '' : clampString(user.gamingHandle || '', 64),
+        favoriteGame: user.showGamePublic === false ? '' : clampString(user.favoriteGame || '', 80),
+        squadTag: clampString(user.squadTag || '', 32),
+        bio: clampString(user.bio || '', 300),
+        cardTheme: user.cardTheme || 'white',
+        accentColor: user.accentColor || 'red',
+        avatarFrame: user.avatarFrame || 'none',
+        youtubeChannelId: clampString(user.youtubeChannelId || '', 128),
+        youtubeChannelTitle: clampString(user.youtubeChannelTitle || '', 120),
+        youtubeChannelHandle: clampString(user.youtubeChannelHandle || '', 80),
+        youtubeChannelAvatar: clampString(user.youtubeChannelAvatar || '', 1024),
+        youtubeChannelUrl: clampString(user.youtubeChannelUrl || '', 512),
+        youtubeSubscriberCount:
+          typeof user.youtubeSubscriberCount === 'number' && user.youtubeSubscriberCount >= 0
+            ? user.youtubeSubscriberCount
+            : 0,
+        points: 0,
+        streamsAttended: 0,
+        lastAttendedVideoId: '',
+        recentAttendanceDates: [],
+        status: 'approved',
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-fatal if doc already created concurrently
+    }
   }
 
-  const pointsAwarded =
-    typeof streamData.pointsPerAttendance === 'number' && streamData.pointsPerAttendance >= 1
-      ? streamData.pointsPerAttendance
-      : 10;
+  let awardedPoints = 10;
   const nowIso = new Date().toISOString();
 
   try {
@@ -1241,9 +1275,18 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
         throw new Error('Livestream no longer exists.');
       }
       const sData = streamSnap.data();
-      if (sData.status !== 'live' || !sData.attendanceOpen) {
+      if (sData.status !== 'live' || !sData.attendanceOpen || !sData.codeHash) {
         throw new Error('Attendance is currently closed for this livestream.');
       }
+      if (sData.codeHash !== submittedHash) {
+        throw new Error('Invalid attendance code. Check the live stream and try again.');
+      }
+
+      const txPointsAwarded =
+        typeof sData.pointsPerAttendance === 'number' && sData.pointsPerAttendance >= 1
+          ? Math.min(100, Math.trunc(sData.pointsPerAttendance))
+          : 10;
+      awardedPoints = txPointsAwarded;
 
       const userSnap = await tx.get(userRef);
       if (!userSnap.exists()) {
@@ -1252,23 +1295,13 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
       const uData = userSnap.data();
 
       const publicSnap = await tx.get(publicRef);
-      const pData = publicSnap.exists() ? publicSnap.data() : {};
 
-      const existingRecentDates: string[] = Array.isArray(pData.recentAttendanceDates)
-        ? pData.recentAttendanceDates.filter((x: unknown) => typeof x === 'string')
-        : [];
-      const nextRecentDates = [...existingRecentDates, nowIso].slice(-50);
+      const userCurrentPoints = typeof uData.points === 'number' ? Math.trunc(uData.points) : 0;
+      const userCurrentStreams = typeof uData.streamsAttended === 'number' ? Math.trunc(uData.streamsAttended) : 0;
+      const streamCurrentCount = typeof sData.attendanceCount === 'number' ? Math.trunc(sData.attendanceCount) : 0;
 
-      const userCurrentPoints = Math.trunc(Number(uData.points || 0));
-      const userCurrentStreams = Math.trunc(Number(uData.streamsAttended || 0));
-      const pubCurrentPoints = Math.trunc(Number(pData.points || userCurrentPoints));
-      const pubCurrentStreams = Math.trunc(Number(pData.streamsAttended || userCurrentStreams));
-      const streamCurrentCount = Math.trunc(Number(sData.attendanceCount || 0));
-
-      const nextPoints = userCurrentPoints + pointsAwarded;
+      const nextPoints = userCurrentPoints + txPointsAwarded;
       const nextUserStreams = userCurrentStreams + 1;
-      const nextPubPoints = pubCurrentPoints + pointsAwarded;
-      const nextPubStreams = pubCurrentStreams + 1;
       const nextStreamCount = streamCurrentCount + 1;
 
       tx.set(attRef, {
@@ -1279,7 +1312,7 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
         streamDate: toIsoString(sData.startedAt, nowIso).slice(0, 64),
         youtubeUrl: String(sData.youtubeUrl || `https://www.youtube.com/watch?v=${videoId}`).slice(0, 512),
         thumbnailUrl: String(sData.thumbnailUrl || '').slice(0, 1024),
-        pointsAwarded,
+        pointsAwarded: txPointsAwarded,
         source: 'code',
         codeHash: submittedHash,
         markedAt: nowIso,
@@ -1293,13 +1326,23 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
         updatedAt: serverTimestamp(),
       });
 
-      tx.update(publicRef, {
-        points: nextPubPoints,
-        streamsAttended: nextPubStreams,
-        lastAttendedVideoId: videoId,
-        recentAttendanceDates: nextRecentDates,
-        updatedAt: serverTimestamp(),
-      });
+      if (publicSnap.exists()) {
+        const pData = publicSnap.data();
+        const existingRecentDates: string[] = Array.isArray(pData.recentAttendanceDates)
+          ? pData.recentAttendanceDates.filter((x: unknown) => typeof x === 'string')
+          : [];
+        const nextRecentDates = [...existingRecentDates, nowIso].slice(-50);
+        const pubCurrentPoints = typeof pData.points === 'number' ? Math.trunc(pData.points) : 0;
+        const pubCurrentStreams = typeof pData.streamsAttended === 'number' ? Math.trunc(pData.streamsAttended) : 0;
+
+        tx.update(publicRef, {
+          points: pubCurrentPoints + txPointsAwarded,
+          streamsAttended: pubCurrentStreams + 1,
+          lastAttendedVideoId: videoId,
+          recentAttendanceDates: nextRecentDates,
+          updatedAt: serverTimestamp(),
+        });
+      }
 
       tx.update(streamRef, {
         attendanceCount: nextStreamCount,
@@ -1311,6 +1354,7 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
       err instanceof Error &&
       (err.message.includes('already been marked') ||
         err.message.includes('closed') ||
+        err.message.includes('Invalid attendance code') ||
         err.message.includes('not found') ||
         err.message.includes('no longer exists'))
     ) {
@@ -1326,16 +1370,16 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
   ]);
   const prevStreak = computeAttendanceStreak(prevRecords, allStreams);
   const nextStreak = computeAttendanceStreak(prevRecords, allStreams);
-  const finalPoints = user.points + pointsAwarded;
+  const finalPoints = user.points + awardedPoints;
   const nextBadges = computeAchievements({ ...user, points: finalPoints }, prevRecords.length, nextStreak);
   const prevBadges = computeAchievements(user, Math.max(0, prevRecords.length - 1), prevStreak);
   const prevUnlockedSet = new Set(prevBadges.filter((b) => b.unlocked).map((b) => b.id));
   const newlyUnlockedBadges = nextBadges.filter((b) => b.unlocked && !prevUnlockedSet.has(b.id));
 
   return {
-    message: `Attendance verified! +${pointsAwarded} points added to your SodaCraftTamil profile.`,
+    message: `Attendance verified! +${awardedPoints} points added to your SodaCraftTamil profile.`,
     markedAt: nowIso,
-    pointsAwarded,
+    pointsAwarded: awardedPoints,
     newlyUnlockedBadges,
   };
 }
@@ -1553,59 +1597,80 @@ export async function voteOnCommunityPoll(pollNumericId: number, optionIndex: nu
   const pollId = `poll_${pollNumericId}`;
   const pollRef = doc(db, 'community_polls', pollId);
   const voteRef = doc(db, 'community_polls', pollId, 'votes', uid);
+  const cleanIdx = Math.trunc(Number(optionIndex));
 
-  const [pollSnap, prevVoteSnap] = await Promise.all([getDoc(pollRef), getDoc(voteRef)]);
-  if (!pollSnap.exists()) {
-    throw new Error('Poll not found.');
-  }
-  const pollData = pollSnap.data();
-  if (!pollData.isOpen) {
-    throw new Error('This poll is closed.');
-  }
-  const options: string[] = Array.isArray(pollData.options) ? pollData.options : [];
-  if (optionIndex < 0 || optionIndex >= options.length) {
-    throw new Error('Invalid poll option.');
-  }
-
-  const prevCounts: number[] = Array.isArray(pollData.optionCounts)
-    ? [...pollData.optionCounts]
-    : options.map(() => 0);
-  const prevChoice =
-    prevVoteSnap.exists() && typeof prevVoteSnap.data().optionIndex === 'number'
-      ? prevVoteSnap.data().optionIndex
-      : null;
-
-  if (prevChoice === optionIndex) {
-    return { message: 'Your vote is already recorded for this option.' };
-  }
-
-  let nextTotal = typeof pollData.totalVotes === 'number' ? pollData.totalVotes : 0;
-  if (prevChoice !== null && prevChoice >= 0 && prevChoice < prevCounts.length) {
-    prevCounts[prevChoice] = Math.max(0, (prevCounts[prevChoice] || 0) - 1);
-  } else {
-    nextTotal += 1;
-  }
-  prevCounts[optionIndex] = (prevCounts[optionIndex] || 0) + 1;
-
-  const batch = writeBatch(db);
-  batch.set(voteRef, {
-    userId: uid,
-    optionIndex,
-    updatedAt: serverTimestamp(),
-  });
-  batch.update(pollRef, {
-    optionCounts: prevCounts,
-    totalVotes: nextTotal,
-    updatedAt: serverTimestamp(),
-  });
-
+  let resultMessage = 'Vote submitted!';
   try {
-    await batch.commit();
+    await runTransaction(db, async (tx) => {
+      const [pollSnap, prevVoteSnap] = await Promise.all([tx.get(pollRef), tx.get(voteRef)]);
+      if (!pollSnap.exists()) {
+        throw new Error('Poll not found.');
+      }
+      const pollData = pollSnap.data();
+      if (!pollData.isOpen) {
+        throw new Error('This poll is closed.');
+      }
+      const options: string[] = Array.isArray(pollData.options) ? pollData.options : [];
+      if (cleanIdx < 0 || cleanIdx >= options.length) {
+        throw new Error('Invalid poll option.');
+      }
+
+      const prevCounts: number[] = Array.isArray(pollData.optionCounts)
+        ? pollData.optionCounts.map((c: unknown) => (typeof c === 'number' ? Math.max(0, Math.trunc(c)) : 0))
+        : options.map(() => 0);
+      while (prevCounts.length < options.length) prevCounts.push(0);
+
+      const prevChoice =
+        prevVoteSnap.exists() && typeof prevVoteSnap.data().optionIndex === 'number'
+          ? Math.trunc(prevVoteSnap.data().optionIndex)
+          : null;
+
+      if (prevChoice === cleanIdx) {
+        resultMessage = 'Your vote is already recorded for this option.';
+        return;
+      }
+
+      let nextTotal = typeof pollData.totalVotes === 'number' ? Math.max(0, Math.trunc(pollData.totalVotes)) : 0;
+      if (prevChoice !== null && prevChoice >= 0 && prevChoice < prevCounts.length) {
+        prevCounts[prevChoice] = Math.max(0, (prevCounts[prevChoice] || 0) - 1);
+        resultMessage = 'Your vote has been updated!';
+      } else {
+        nextTotal += 1;
+        resultMessage = 'Vote submitted!';
+      }
+      prevCounts[cleanIdx] = (prevCounts[cleanIdx] || 0) + 1;
+
+      if (prevVoteSnap.exists()) {
+        tx.update(voteRef, {
+          optionIndex: cleanIdx,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.set(voteRef, {
+          userId: uid,
+          optionIndex: cleanIdx,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      tx.update(pollRef, {
+        optionCounts: prevCounts,
+        totalVotes: nextTotal,
+        updatedAt: serverTimestamp(),
+      });
+    });
   } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message === 'Poll not found.' ||
+        err.message === 'This poll is closed.' ||
+        err.message === 'Invalid poll option.')
+    ) {
+      throw err;
+    }
     handleFirestoreError(err, OperationType.WRITE, `community_polls/${pollId}/votes/${uid}`);
   }
 
-  return { message: prevChoice !== null ? 'Your vote has been updated!' : 'Vote submitted!' };
+  return { message: resultMessage };
 }
 
 const VALID_BADGE_TIERS: BadgeTier[] = ['bronze', 'silver', 'gold', 'crimson', 'emerald'];
@@ -1894,24 +1959,37 @@ export async function adminUpdateUser(
     Object.assign(publicUpdates, clearedYt);
   }
 
+  const [pubSnap, adminSnap] = await Promise.all([
+    getDoc(publicRef),
+    patch.role !== undefined ? getDoc(doc(db, 'admins', userId)) : Promise.resolve(null),
+  ]);
+
   const batch = writeBatch(db);
   batch.update(userRef, profileUpdates);
-  const pubSnap = await getDoc(publicRef);
   if (pubSnap.exists()) {
     batch.update(publicRef, publicUpdates);
   }
 
   if (patch.role === 'admin') {
-    batch.set(doc(db, 'admins', userId), {
-      uid: userId,
-      email: String(existing.email || 'admin@sodacrafttamil.local').slice(0, 254),
-      grantedAt: serverTimestamp(),
-    });
-  } else if (patch.role === 'member') {
+    const adminEmail = String(existing.email || 'admin@sodacrafttamil.local').slice(0, 254);
+    if (adminSnap?.exists()) {
+      batch.update(doc(db, 'admins', userId), { email: adminEmail });
+    } else {
+      batch.set(doc(db, 'admins', userId), {
+        uid: userId,
+        email: adminEmail,
+        grantedAt: serverTimestamp(),
+      });
+    }
+  } else if (patch.role === 'member' && adminSnap?.exists()) {
     batch.delete(doc(db, 'admins', userId));
   }
 
-  await batch.commit();
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `user_profiles/${userId}`);
+  }
   await writeAuditLog('UPDATE_USER', 'user', userId, `Updated member ${existing.fullName || userId}`);
   const fresh = await getDoc(userRef);
   return { user: mapUserDocToAppUser(userId, fresh.data() || existing) };
@@ -1919,16 +1997,26 @@ export async function adminUpdateUser(
 
 export async function adminApproveAllPending(): Promise<{ approvedCount: number }> {
   await requireAdminActor();
-  const snap = await getDocs(collection(db, 'user_profiles'));
+  const [snap, pubSnap] = await Promise.all([
+    getDocs(collection(db, 'user_profiles')),
+    getDocs(collection(db, 'public_profiles')),
+  ]);
   const pendingDocs = snap.docs.filter((d) => d.data().status === 'pending');
   if (pendingDocs.length === 0) return { approvedCount: 0 };
 
-  const batch = writeBatch(db);
+  const existingPublicIds = new Set(pubSnap.docs.map((d) => d.id));
+  const ops: BatchOp[] = [];
   for (const d of pendingDocs) {
-    batch.update(doc(db, 'user_profiles', d.id), { status: 'approved', updatedAt: serverTimestamp() });
-    batch.update(doc(db, 'public_profiles', d.id), { status: 'approved', updatedAt: serverTimestamp() });
+    ops.push((b) =>
+      b.update(doc(db, 'user_profiles', d.id), { status: 'approved', updatedAt: serverTimestamp() })
+    );
+    if (existingPublicIds.has(d.id)) {
+      ops.push((b) =>
+        b.update(doc(db, 'public_profiles', d.id), { status: 'approved', updatedAt: serverTimestamp() })
+      );
+    }
   }
-  await batch.commit();
+  await commitChunkedOps(ops);
   await writeAuditLog('APPROVE_ALL_PENDING', 'user', 'bulk', `Approved ${pendingDocs.length} pending member(s)`);
   return { approvedCount: pendingDocs.length };
 }
@@ -1939,22 +2027,23 @@ export async function adminDeleteUser(userId: string): Promise<{ ok: boolean }> 
     throw new Error('You cannot delete your own administrator account.');
   }
 
-  const batch = writeBatch(db);
-  batch.delete(doc(db, 'user_profiles', userId));
-  batch.delete(doc(db, 'public_profiles', userId));
-  batch.delete(doc(db, 'admins', userId));
-
   const [attSnap, badgeSnap] = await Promise.all([
     getDocs(query(collection(db, 'attendance'), where('userId', '==', userId))),
     getDocs(query(collection(db, 'user_badges'), where('userId', '==', userId))),
   ]);
+
+  const ops: BatchOp[] = [
+    (b) => b.delete(doc(db, 'user_profiles', userId)),
+    (b) => b.delete(doc(db, 'public_profiles', userId)),
+    (b) => b.delete(doc(db, 'admins', userId)),
+  ];
   for (const d of attSnap.docs) {
-    batch.delete(d.ref);
+    ops.push((b) => b.delete(d.ref));
   }
   for (const d of badgeSnap.docs) {
-    batch.delete(d.ref);
+    ops.push((b) => b.delete(d.ref));
   }
-  await batch.commit();
+  await commitChunkedOps(ops);
   await writeAuditLog(
     'DELETE_USER',
     'user',
@@ -2000,31 +2089,38 @@ export async function adminStartYouTubeLivestream(input: {
 
   const streamRef = doc(db, 'livestreams', videoId);
   const existingTarget = await getDoc(streamRef);
-  const payload = {
+  const safePoints = Math.max(1, Math.min(100, Math.trunc(Number(settings.pointsPerAttendance) || 10)));
+  const safeAttendanceCount = existingTarget.exists()
+    ? Math.max(0, Math.trunc(Number(existingTarget.data().attendanceCount || 0)))
+    : 0;
+
+  const basePayload = {
     videoId,
     isPublic: true,
     title,
     thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-    channelId: settings.youtubeChannelId || '',
-    channelName: settings.youtubeChannelName || 'SodaCraftTamil',
-    channelLogo: settings.youtubeChannelLogo || DEFAULT_CHANNEL_LOGO,
+    channelId: clampString(settings.youtubeChannelId || '', 128),
+    channelName: clampString(settings.youtubeChannelName || 'SodaCraftTamil', 120) || 'SodaCraftTamil',
+    channelLogo: clampString(settings.youtubeChannelLogo || DEFAULT_CHANNEL_LOGO, 1024),
     youtubeUrl: `https://www.youtube.com/watch?v=${videoId}`,
-    startedAt: existingTarget.exists() ? toIsoString(existingTarget.data().startedAt, nowIso) : nowIso,
+    startedAt: existingTarget.exists() ? toIsoString(existingTarget.data().startedAt, nowIso).slice(0, 64) : nowIso,
     endedAt: '',
     status: 'live' as const,
     attendanceOpen: true,
-    attendanceCount: existingTarget.exists() ? Number(existingTarget.data().attendanceCount || 0) : 0,
+    attendanceCount: safeAttendanceCount,
     codeHash,
     codeHint,
-    pointsPerAttendance: settings.pointsPerAttendance,
-    createdAt: existingTarget.exists() ? existingTarget.data().createdAt : serverTimestamp(),
+    pointsPerAttendance: safePoints,
     updatedAt: serverTimestamp(),
   };
 
   if (existingTarget.exists()) {
-    batch.update(streamRef, payload);
+    batch.update(streamRef, basePayload);
   } else {
-    batch.set(streamRef, payload);
+    batch.set(streamRef, {
+      ...basePayload,
+      createdAt: serverTimestamp(),
+    });
   }
 
   batch.set(doc(db, 'admin_codes', videoId), {
@@ -2035,9 +2131,13 @@ export async function adminStartYouTubeLivestream(input: {
     updatedAt: serverTimestamp(),
   });
 
-  await batch.commit();
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `livestreams/${videoId}`);
+  }
   await writeAuditLog('START_LIVESTREAM', 'livestream', videoId, `Activated YouTube livestream "${title}"`);
-  return { liveStream: mapLivestreamDoc(videoId, payload), code };
+  return { liveStream: mapLivestreamDoc(videoId, basePayload), code };
 }
 
 export async function adminGenerateStreamCode(
@@ -2233,29 +2333,33 @@ async function recalculateAffectedUserStats(userIds: Set<string>) {
     byUser.set(uid, prev);
   }
 
-  const batch = writeBatch(db);
+  const ops: BatchOp[] = [];
   for (const uid of userIds) {
     const agg = byUser.get(uid) || { points: 0, count: 0, dates: [] };
     const sortedDates = agg.dates.sort().slice(-50);
     const uSnap = await getDoc(doc(db, 'user_profiles', uid));
     if (uSnap.exists()) {
-      batch.update(doc(db, 'user_profiles', uid), {
-        points: agg.points,
-        streamsAttended: agg.count,
-        updatedAt: serverTimestamp(),
-      });
+      ops.push((b) =>
+        b.update(doc(db, 'user_profiles', uid), {
+          points: agg.points,
+          streamsAttended: agg.count,
+          updatedAt: serverTimestamp(),
+        })
+      );
     }
     const pSnap = await getDoc(doc(db, 'public_profiles', uid));
     if (pSnap.exists()) {
-      batch.update(doc(db, 'public_profiles', uid), {
-        points: agg.points,
-        streamsAttended: agg.count,
-        recentAttendanceDates: sortedDates,
-        updatedAt: serverTimestamp(),
-      });
+      ops.push((b) =>
+        b.update(doc(db, 'public_profiles', uid), {
+          points: agg.points,
+          streamsAttended: agg.count,
+          recentAttendanceDates: sortedDates,
+          updatedAt: serverTimestamp(),
+        })
+      );
     }
   }
-  await batch.commit();
+  await commitChunkedOps(ops);
 }
 
 export async function adminDeleteLivestream(videoId: string): Promise<{ ok: boolean }> {
@@ -2263,14 +2367,15 @@ export async function adminDeleteLivestream(videoId: string): Promise<{ ok: bool
   const attSnap = await getDocs(query(collection(db, 'attendance'), where('videoId', '==', videoId)));
   const affectedUsers = new Set<string>();
 
-  const batch = writeBatch(db);
-  batch.delete(doc(db, 'livestreams', videoId));
-  batch.delete(doc(db, 'admin_codes', videoId));
+  const ops: BatchOp[] = [
+    (b) => b.delete(doc(db, 'livestreams', videoId)),
+    (b) => b.delete(doc(db, 'admin_codes', videoId)),
+  ];
   for (const d of attSnap.docs) {
     affectedUsers.add(String(d.data().userId || ''));
-    batch.delete(d.ref);
+    ops.push((b) => b.delete(d.ref));
   }
-  await batch.commit();
+  await commitChunkedOps(ops);
   await recalculateAffectedUserStats(affectedUsers);
   await writeAuditLog('DELETE_LIVESTREAM', 'livestream', videoId, `Deleted livestream ${videoId} and ${attSnap.size} attendance row(s)`);
   return { ok: true };
@@ -2402,13 +2507,13 @@ export async function adminClearAttendance(videoId?: string): Promise<{ deletedC
   const affectedUsers = new Set<string>();
   const affectedStreams = new Set<string>();
 
-  const batch = writeBatch(db);
+  const ops: BatchOp[] = [];
   for (const d of snap.docs) {
     affectedUsers.add(String(d.data().userId || ''));
     affectedStreams.add(String(d.data().videoId || ''));
-    batch.delete(d.ref);
+    ops.push((b) => b.delete(d.ref));
   }
-  await batch.commit();
+  await commitChunkedOps(ops);
   await recalculateAffectedUserStats(affectedUsers);
 
   for (const vid of affectedStreams) {
@@ -2467,9 +2572,7 @@ export async function adminDeleteNotice(numericId: number): Promise<{ ok: boolea
 export async function adminClearNotices(): Promise<{ deletedCount: number }> {
   await requireAdminActor();
   const snap = await getDocs(collection(db, 'community_notices'));
-  const batch = writeBatch(db);
-  for (const d of snap.docs) batch.delete(d.ref);
-  await batch.commit();
+  await commitChunkedOps(snap.docs.map((d) => (b) => b.delete(d.ref)));
   return { deletedCount: snap.size };
 }
 
@@ -2510,10 +2613,9 @@ export async function adminDeletePoll(numericId: number): Promise<{ ok: boolean 
   await requireAdminActor();
   const pollId = `poll_${numericId}`;
   const votesSnap = await getDocs(collection(db, 'community_polls', pollId, 'votes'));
-  const batch = writeBatch(db);
-  for (const v of votesSnap.docs) batch.delete(v.ref);
-  batch.delete(doc(db, 'community_polls', pollId));
-  await batch.commit();
+  const ops: BatchOp[] = votesSnap.docs.map((v) => (b) => b.delete(v.ref));
+  ops.push((b) => b.delete(doc(db, 'community_polls', pollId)));
+  await commitChunkedOps(ops);
   await writeAuditLog('DELETE_POLL', 'poll', pollId, 'Deleted community poll');
   return { ok: true };
 }
@@ -2636,31 +2738,35 @@ export async function adminUpdateCustomBadge(
 
   const awardsSnap = await getDocs(query(collection(db, 'user_badges'), where('badgeId', '==', badgeId)));
 
-  const batch = writeBatch(db);
-  batch.update(badgeRef, {
-    title: nextTitle,
-    description: nextDesc,
-    tier: nextTier,
-    icon: nextIcon,
-    imageUrl: nextImageUrl,
-    isActive: nextActive,
-    updatedAt: serverTimestamp(),
-  });
+  const ops: BatchOp[] = [
+    (b) =>
+      b.update(badgeRef, {
+        title: nextTitle,
+        description: nextDesc,
+        tier: nextTier,
+        icon: nextIcon,
+        imageUrl: nextImageUrl,
+        isActive: nextActive,
+        updatedAt: serverTimestamp(),
+      }),
+  ];
 
   // Keep denormalized badge display metadata synchronized across all awarded users
   for (const awardDoc of awardsSnap.docs) {
-    batch.update(awardDoc.ref, {
-      badgeTitle: nextTitle,
-      badgeDescription: nextDesc,
-      badgeTier: nextTier,
-      badgeIcon: nextIcon,
-      badgeImageUrl: nextImageUrl,
-      updatedAt: serverTimestamp(),
-    });
+    ops.push((b) =>
+      b.update(awardDoc.ref, {
+        badgeTitle: nextTitle,
+        badgeDescription: nextDesc,
+        badgeTier: nextTier,
+        badgeIcon: nextIcon,
+        badgeImageUrl: nextImageUrl,
+        updatedAt: serverTimestamp(),
+      })
+    );
   }
 
   try {
-    await batch.commit();
+    await commitChunkedOps(ops);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `custom_badges/${badgeId}`);
   }
@@ -2671,13 +2777,12 @@ export async function adminUpdateCustomBadge(
 export async function adminDeleteCustomBadge(badgeId: string): Promise<{ ok: boolean }> {
   await requireAdminActor();
   const awardsSnap = await getDocs(query(collection(db, 'user_badges'), where('badgeId', '==', badgeId)));
-  const batch = writeBatch(db);
-  batch.delete(doc(db, 'custom_badges', badgeId));
+  const ops: BatchOp[] = [(b) => b.delete(doc(db, 'custom_badges', badgeId))];
   for (const awardDoc of awardsSnap.docs) {
-    batch.delete(awardDoc.ref);
+    ops.push((b) => b.delete(awardDoc.ref));
   }
   try {
-    await batch.commit();
+    await commitChunkedOps(ops);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `custom_badges/${badgeId}`);
   }
@@ -2816,9 +2921,7 @@ export async function adminDeleteAuditLog(numericId: number): Promise<{ ok: bool
 export async function adminClearAuditLogs(): Promise<{ ok: boolean }> {
   await requireAdminActor();
   const snap = await getDocs(collection(db, 'audit_logs'));
-  const batch = writeBatch(db);
-  for (const d of snap.docs) batch.delete(d.ref);
-  await batch.commit();
+  await commitChunkedOps(snap.docs.map((d) => (b) => b.delete(d.ref)));
   return { ok: true };
 }
 
