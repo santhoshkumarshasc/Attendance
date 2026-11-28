@@ -638,28 +638,34 @@ export function LeaderboardView() {
                   Admin Awarded Badges ({selectedEntry.customBadges.length})
                 </p>
                 <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
-                  {selectedEntry.customBadges.map((award) => (
-                    <div
-                      key={award.id}
-                      className="rounded-xl bg-[#FDF4F4] border border-[#7C1826]/15 p-2.5 flex items-center gap-2.5"
-                    >
-                      <CustomBadgeEmblem
-                        title={award.badgeTitle}
-                        tier={award.badgeTier}
-                        icon={award.badgeIcon}
-                        imageUrl={award.badgeImageUrl}
-                        size="sm"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs font-extrabold uppercase text-[#2B0B10] truncate">
-                          {award.badgeTitle}
-                        </p>
-                        <p className="text-[11px] text-[#6E1420]/80 truncate">
-                          {award.note || award.badgeDescription}
-                        </p>
+                  {selectedEntry.customBadges.map((award) => {
+                    const hasBorder = award.badgeShowBorder !== false;
+                    return (
+                      <div
+                        key={award.id}
+                        className={`rounded-xl bg-[#FDF4F4] p-2.5 flex items-center gap-2.5 ${
+                          hasBorder ? 'border border-[#7C1826]/15' : ''
+                        }`}
+                      >
+                        <CustomBadgeEmblem
+                          title={award.badgeTitle}
+                          tier={award.badgeTier}
+                          icon={award.badgeIcon}
+                          imageUrl={award.badgeImageUrl}
+                          showBorder={hasBorder}
+                          size="sm"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-extrabold uppercase text-[#2B0B10] truncate">
+                            {award.badgeTitle}
+                          </p>
+                          <p className="text-[11px] text-[#6E1420]/80 truncate">
+                            {award.note || award.badgeDescription}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}

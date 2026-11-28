@@ -132,12 +132,14 @@ export function CustomBadgeEmblem({
   tier,
   icon,
   imageUrl,
+  showBorder = true,
   size = 'md',
 }: {
   title: string;
   tier: BadgeTier;
   icon: string;
   imageUrl?: string;
+  showBorder?: boolean;
   size?: 'xs' | 'sm' | 'md' | 'lg';
 }) {
   const tierStyle = TIER_STYLES[tier || 'crimson'];
@@ -149,6 +151,14 @@ export function CustomBadgeEmblem({
       : size === 'lg'
       ? 'w-14 h-14 rounded-2xl'
       : 'w-11 h-11 rounded-2xl';
+  const borderlessImageDims =
+    size === 'xs'
+      ? 'w-6 h-6'
+      : size === 'sm'
+      ? 'w-8 h-8'
+      : size === 'lg'
+      ? 'w-14 h-14'
+      : 'w-11 h-11';
   const iconDims =
     size === 'xs' ? 'w-3.5 h-3.5' : size === 'sm' ? 'w-4 h-4' : size === 'lg' ? 'w-7 h-7' : 'w-5 h-5';
 
@@ -156,13 +166,17 @@ export function CustomBadgeEmblem({
     return (
       <div
         title={`${title} · ${tier.toUpperCase()} Admin Badge`}
-        className={`${dims} ${tierStyle.ring} overflow-hidden shrink-0 bg-[#2B080D]`}
+        className={
+          showBorder
+            ? `${dims} ${tierStyle.ring} overflow-hidden shrink-0 bg-[#2B080D]`
+            : `${borderlessImageDims} shrink-0 flex items-center justify-center bg-transparent`
+        }
       >
         <img
           src={imageUrl}
           alt={title}
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover"
+          className={showBorder ? 'w-full h-full object-cover' : 'w-full h-full object-contain'}
         />
       </div>
     );
@@ -171,7 +185,7 @@ export function CustomBadgeEmblem({
   return (
     <div
       title={`${title} · ${tier.toUpperCase()} Admin Badge`}
-      className={`${dims} ${tierStyle.badgeBg} ${tierStyle.ring} flex items-center justify-center shrink-0 relative`}
+      className={`${dims} ${tierStyle.badgeBg} ${showBorder ? tierStyle.ring : ''} flex items-center justify-center shrink-0 relative`}
     >
       {renderBadgeIcon(icon, iconDims)}
     </div>
@@ -199,24 +213,32 @@ export function EarnedBadgesStrip({
         <Sparkles className="w-3 h-3" />
         <span>Badges ({totalCount})</span>
       </span>
-      {customBadges.map((award) => (
-        <div
-          key={award.id}
-          title={`${award.badgeTitle} (Admin Award)${award.note ? ` — ${award.note}` : `: ${award.badgeDescription}`}`}
-          className="inline-flex items-center gap-1.5 pr-2.5 pl-1 py-1 rounded-xl bg-amber-400/20 border border-amber-400/45"
-        >
-          <CustomBadgeEmblem
-            title={award.badgeTitle}
-            tier={award.badgeTier}
-            icon={award.badgeIcon}
-            imageUrl={award.badgeImageUrl}
-            size="sm"
-          />
-          <span className="text-[11px] font-extrabold tracking-tight whitespace-nowrap">
-            {award.badgeTitle}
-          </span>
-        </div>
-      ))}
+      {customBadges.map((award) => {
+        const hasBorder = award.badgeShowBorder !== false;
+        return (
+          <div
+            key={award.id}
+            title={`${award.badgeTitle} (Admin Award)${award.note ? ` — ${award.note}` : `: ${award.badgeDescription}`}`}
+            className={
+              hasBorder
+                ? 'inline-flex items-center gap-1.5 pr-2.5 pl-1 py-1 rounded-xl bg-amber-400/20 border border-amber-400/45'
+                : 'inline-flex items-center gap-1.5 px-1 py-1'
+            }
+          >
+            <CustomBadgeEmblem
+              title={award.badgeTitle}
+              tier={award.badgeTier}
+              icon={award.badgeIcon}
+              imageUrl={award.badgeImageUrl}
+              showBorder={hasBorder}
+              size="sm"
+            />
+            <span className="text-[11px] font-extrabold tracking-tight whitespace-nowrap">
+              {award.badgeTitle}
+            </span>
+          </div>
+        );
+      })}
       {unlocked.map((badge) => (
         <div
           key={badge.id}
@@ -246,22 +268,30 @@ export function PublicCustomBadgesRow({
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      {visible.map((award) => (
-        <span
-          key={award.id}
-          title={`${award.badgeTitle} · Awarded by Admin${award.note ? ` — ${award.note}` : ''}`}
-          className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-lg bg-white border border-[#7C1826]/20 text-[10px] font-extrabold uppercase tracking-tight text-[#2B0B10] shadow-2xs"
-        >
-          <CustomBadgeEmblem
-            title={award.badgeTitle}
-            tier={award.badgeTier}
-            icon={award.badgeIcon}
-            imageUrl={award.badgeImageUrl}
-            size="xs"
-          />
-          <span className="truncate max-w-[110px]">{award.badgeTitle}</span>
-        </span>
-      ))}
+      {visible.map((award) => {
+        const hasBorder = award.badgeShowBorder !== false;
+        return (
+          <span
+            key={award.id}
+            title={`${award.badgeTitle} · Awarded by Admin${award.note ? ` — ${award.note}` : ''}`}
+            className={
+              hasBorder
+                ? 'inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-lg bg-white border border-[#7C1826]/20 text-[10px] font-extrabold uppercase tracking-tight text-[#2B0B10] shadow-2xs'
+                : 'inline-flex items-center gap-1.5 px-0.5 py-0.5 text-[10px] font-extrabold uppercase tracking-tight text-[#2B0B10]'
+            }
+          >
+            <CustomBadgeEmblem
+              title={award.badgeTitle}
+              tier={award.badgeTier}
+              icon={award.badgeIcon}
+              imageUrl={award.badgeImageUrl}
+              showBorder={hasBorder}
+              size="xs"
+            />
+            <span className="truncate max-w-[110px]">{award.badgeTitle}</span>
+          </span>
+        );
+      })}
       {overflow > 0 && (
         <span className="text-[10px] font-mono font-bold text-[#7C1826] px-1.5">
           +{overflow}

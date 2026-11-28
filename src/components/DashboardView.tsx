@@ -1580,16 +1580,20 @@ export function DashboardView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {data.customBadges.map((award) => {
                   const tierCard = getBadgeTierCardStyle(award.badgeTier || 'gold');
+                  const hasBorder = award.badgeShowBorder !== false;
                   return (
                     <div
                       key={award.id}
-                      className={`rounded-2xl border p-3.5 flex items-start gap-3 ${tierCard.cardTint} text-[#2B0B10]`}
+                      className={`rounded-2xl p-3.5 flex items-start gap-3 ${
+                        hasBorder ? `border ${tierCard.cardTint}` : 'bg-[#FDF4F4]/55'
+                      } text-[#2B0B10]`}
                     >
                       <CustomBadgeEmblem
                         title={award.badgeTitle}
                         tier={award.badgeTier}
                         icon={award.badgeIcon}
                         imageUrl={award.badgeImageUrl}
+                        showBorder={hasBorder}
                         size="md"
                       />
                       <div className="min-w-0 flex-1 space-y-0.5">

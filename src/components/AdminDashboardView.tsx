@@ -131,6 +131,7 @@ export function AdminDashboardView({
   const [badgeTier, setBadgeTier] = useState<BadgeTier>('gold');
   const [badgeIcon, setBadgeIcon] = useState<CustomBadgeIcon>('crown');
   const [badgeImageUrl, setBadgeImageUrl] = useState('');
+  const [badgeShowBorder, setBadgeShowBorder] = useState(true);
   const [uploadingBadgeImage, setUploadingBadgeImage] = useState(false);
 
   // Award Custom Badge to User state
@@ -865,6 +866,7 @@ export function AdminDashboardView({
     setBadgeTier('gold');
     setBadgeIcon('crown');
     setBadgeImageUrl('');
+    setBadgeShowBorder(true);
   };
 
   const startEditCustomBadge = (badge: CustomBadge) => {
@@ -874,6 +876,7 @@ export function AdminDashboardView({
     setBadgeTier(badge.tier);
     setBadgeIcon(badge.icon);
     setBadgeImageUrl(badge.imageUrl || '');
+    setBadgeShowBorder(badge.showBorder !== false);
   };
 
   const handleUploadBadgeArtwork = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -902,6 +905,7 @@ export function AdminDashboardView({
         tier: badgeTier,
         icon: badgeIcon,
         imageUrl: badgeImageUrl.trim(),
+        showBorder: badgeShowBorder,
       };
       if (editingBadgeId) {
         await apiRequest(`/api/admin/badges/${encodeURIComponent(editingBadgeId)}`, {
@@ -2805,8 +2809,10 @@ export function AdminDashboardView({
 
                 {/* Live Badge Preview */}
                 <div
-                  className={`rounded-2xl border p-4 flex items-center gap-4 ${
-                    getBadgeTierCardStyle(badgeTier).cardTint
+                  className={`rounded-2xl p-4 flex items-center gap-4 ${
+                    badgeShowBorder
+                      ? `border ${getBadgeTierCardStyle(badgeTier).cardTint}`
+                      : 'bg-[#FDF4F4]/60'
                   }`}
                 >
                   <CustomBadgeEmblem
@@ -2814,6 +2820,7 @@ export function AdminDashboardView({
                     tier={badgeTier}
                     icon={badgeIcon}
                     imageUrl={badgeImageUrl.trim()}
+                    showBorder={badgeShowBorder}
                     size="lg"
                   />
                   <div className="min-w-0 flex-1 space-y-0.5">
@@ -2826,7 +2833,7 @@ export function AdminDashboardView({
                           getBadgeTierCardStyle(badgeTier).label
                         }`}
                       >
-                        {badgeTier} · Admin
+                        {badgeTier} · {badgeShowBorder ? 'Admin' : 'No Border'}
                       </span>
                     </div>
                     <p className="text-xs text-[#6E1420]/80 line-clamp-2">
@@ -2946,6 +2953,42 @@ export function AdminDashboardView({
                         <X className="w-3.5 h-3.5" />
                       </button>
                     )}
+                  </div>
+                </div>
+
+                {/* Optional Badge Border Toggle */}
+                <div className="rounded-2xl bg-[#FDF4F4] border border-[#7C1826]/15 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <span className="block text-xs font-bold uppercase text-[#6E1420]">
+                      Badge Border (Optional)
+                    </span>
+                    <p className="text-[11px] text-[#6E1420]/75">
+                      Turn off for borderless custom PNG badges or a clean frameless look.
+                    </p>
+                  </div>
+                  <div className="inline-flex items-center rounded-xl border border-[#7C1826]/20 bg-white p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setBadgeShowBorder(true)}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+                        badgeShowBorder
+                          ? 'bg-[#7C1826] text-white'
+                          : 'text-[#6E1420] hover:bg-[#FDF4F4]'
+                      }`}
+                    >
+                      With Border
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBadgeShowBorder(false)}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+                        !badgeShowBorder
+                          ? 'bg-[#7C1826] text-white'
+                          : 'text-[#6E1420] hover:bg-[#FDF4F4]'
+                      }`}
+                    >
+                      No Border
+                    </button>
                   </div>
                 </div>
 
@@ -3080,6 +3123,7 @@ export function AdminDashboardView({
                               tier={b.tier}
                               icon={b.icon}
                               imageUrl={b.imageUrl}
+                              showBorder={b.showBorder}
                               size="md"
                             />
                             <div className="min-w-0">
@@ -3090,6 +3134,11 @@ export function AdminDashboardView({
                                 <span className="text-[10px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-[#FDF4F4] border border-[#7C1826]/15 text-[#7C1826]">
                                   {b.awardCount} awarded
                                 </span>
+                                {b.showBorder === false && (
+                                  <span className="text-[10px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                                    No Border
+                                  </span>
+                                )}
                               </div>
                               <p className="text-xs text-[#6E1420]/75 truncate">{b.description}</p>
                             </div>
@@ -3199,6 +3248,7 @@ export function AdminDashboardView({
                                 tier={award.badgeTier}
                                 icon={award.badgeIcon}
                                 imageUrl={award.badgeImageUrl}
+                                showBorder={award.badgeShowBorder}
                                 size="sm"
                               />
                               <div>

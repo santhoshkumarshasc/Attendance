@@ -149,6 +149,7 @@ export interface CustomBadge {
   tier: BadgeTier;
   icon: CustomBadgeIcon;
   imageUrl: string;
+  showBorder: boolean;
   isActive: boolean;
   awardCount: number;
   createdBy: string;
@@ -169,6 +170,7 @@ export interface UserBadgeAward {
   badgeTier: BadgeTier;
   badgeIcon: CustomBadgeIcon;
   badgeImageUrl: string;
+  badgeShowBorder: boolean;
   note: string;
   awardedBy: string;
   awardedAt: string;

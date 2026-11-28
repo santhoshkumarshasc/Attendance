@@ -360,7 +360,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'badgeId', 'isActive', 'title', 'description', 'tier', 'icon',
-          'imageUrl', 'createdBy', 'createdAt', 'updatedAt'
+          'imageUrl', 'showBorder', 'createdBy', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.badgeId)
         && data.badgeId == badgeId
@@ -370,6 +370,7 @@ service cloud.firestore {
         && data.tier is string && data.tier in ['bronze', 'silver', 'gold', 'crimson', 'emerald']
         && data.icon is string && data.icon in ['crown', 'trophy', 'flame', 'award', 'zap', 'shield', 'star', 'heart', 'gem', 'sparkles']
         && isOptionalString(data, 'imageUrl', 160000)
+        && isOptionalBool(data, 'showBorder')
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -383,7 +384,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'awardId', 'badgeId', 'userId', 'isPublic', 'badgeTitle', 'badgeDescription',
-          'badgeTier', 'badgeIcon', 'badgeImageUrl', 'note', 'awardedBy', 'awardedAt', 'updatedAt'
+          'badgeTier', 'badgeIcon', 'badgeImageUrl', 'badgeShowBorder', 'note', 'awardedBy', 'awardedAt', 'updatedAt'
         ])
         && isValidId(data.awardId)
         && isValidId(data.badgeId)
@@ -396,6 +397,7 @@ service cloud.firestore {
         && data.badgeTier is string && data.badgeTier in ['bronze', 'silver', 'gold', 'crimson', 'emerald']
         && data.badgeIcon is string && data.badgeIcon in ['crown', 'trophy', 'flame', 'award', 'zap', 'shield', 'star', 'heart', 'gem', 'sparkles']
         && isOptionalString(data, 'badgeImageUrl', 160000)
+        && isOptionalBool(data, 'badgeShowBorder')
         && isOptionalString(data, 'note', 160)
         && data.awardedBy is string && data.awardedBy.size() >= 1 && data.awardedBy.size() <= 120
         && data.awardedAt is timestamp

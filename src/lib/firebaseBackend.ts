@@ -1927,6 +1927,7 @@ function mapCustomBadgeDoc(id: string, data: Record<string, any>, awardCount = 0
     tier: sanitizeBadgeTier(data.tier),
     icon: sanitizeBadgeIcon(data.icon),
     imageUrl: String(data.imageUrl || ''),
+    showBorder: data.showBorder !== false,
     isActive: data.isActive !== false,
     awardCount,
     createdBy: String(data.createdBy || 'SodaCraftTamil Admin'),
@@ -1945,6 +1946,7 @@ function mapUserBadgeAwardDoc(id: string, data: Record<string, any>): UserBadgeA
     badgeTier: sanitizeBadgeTier(data.badgeTier),
     badgeIcon: sanitizeBadgeIcon(data.badgeIcon),
     badgeImageUrl: String(data.badgeImageUrl || ''),
+    badgeShowBorder: data.badgeShowBorder !== false,
     note: String(data.note || ''),
     awardedBy: String(data.awardedBy || 'SodaCraftTamil Admin'),
     awardedAt: toIsoString(data.awardedAt),
@@ -2896,6 +2898,7 @@ export async function adminCreateCustomBadge(input: {
   tier?: BadgeTier;
   icon?: CustomBadgeIcon;
   imageUrl?: string;
+  showBorder?: boolean;
 }): Promise<{ badge: CustomBadge }> {
   const actor = await requireAdminActor();
   const title = clampString(input.title, 60);
@@ -2908,6 +2911,7 @@ export async function adminCreateCustomBadge(input: {
   const tier = sanitizeBadgeTier(input.tier);
   const icon = sanitizeBadgeIcon(input.icon);
   const imageUrl = clampString(input.imageUrl || '', 160000);
+  const showBorder = input.showBorder !== false;
   const createdBy = clampString(actor.displayName || 'SodaCraftTamil Admin', 120) || 'SodaCraftTamil Admin';
 
   const payload = {
@@ -2918,6 +2922,7 @@ export async function adminCreateCustomBadge(input: {
     tier,
     icon,
     imageUrl,
+    showBorder,
     createdBy,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -2934,7 +2939,7 @@ export async function adminCreateCustomBadge(input: {
 
 export async function adminUpdateCustomBadge(
   badgeId: string,
-  patch: Partial<Pick<CustomBadge, 'title' | 'description' | 'tier' | 'icon' | 'imageUrl' | 'isActive'>>
+  patch: Partial<Pick<CustomBadge, 'title' | 'description' | 'tier' | 'icon' | 'imageUrl' | 'showBorder' | 'isActive'>>
 ): Promise<{ ok: boolean }> {
   await requireAdminActor();
   const badgeRef = doc(db, 'custom_badges', badgeId);
@@ -2954,6 +2959,8 @@ export async function adminUpdateCustomBadge(
   const nextIcon = patch.icon !== undefined ? sanitizeBadgeIcon(patch.icon) : sanitizeBadgeIcon(existing.icon);
   const nextImageUrl =
     patch.imageUrl !== undefined ? clampString(patch.imageUrl, 160000) : String(existing.imageUrl || '');
+  const nextShowBorder =
+    patch.showBorder !== undefined ? Boolean(patch.showBorder) : existing.showBorder !== false;
   const nextActive = patch.isActive !== undefined ? Boolean(patch.isActive) : existing.isActive !== false;
 
   const awardsSnap = await getDocs(query(collection(db, 'user_badges'), where('badgeId', '==', badgeId)));
@@ -2966,6 +2973,7 @@ export async function adminUpdateCustomBadge(
         tier: nextTier,
         icon: nextIcon,
         imageUrl: nextImageUrl,
+        showBorder: nextShowBorder,
         isActive: nextActive,
         updatedAt: serverTimestamp(),
       }),
@@ -2980,6 +2988,7 @@ export async function adminUpdateCustomBadge(
         badgeTier: nextTier,
         badgeIcon: nextIcon,
         badgeImageUrl: nextImageUrl,
+        badgeShowBorder: nextShowBorder,
         updatedAt: serverTimestamp(),
       })
     );
@@ -3046,6 +3055,8 @@ export async function adminAwardCustomBadge(input: {
   const note = clampString(input.note || '', 160);
   const awardedBy = clampString(actor.displayName || 'SodaCraftTamil Admin', 120) || 'SodaCraftTamil Admin';
 
+  const badgeShowBorder = badgeData.showBorder !== false;
+
   if (existingAward.exists()) {
     try {
       await updateDoc(awardRef, {
@@ -3054,6 +3065,7 @@ export async function adminAwardCustomBadge(input: {
         badgeTier: sanitizeBadgeTier(badgeData.tier),
         badgeIcon: sanitizeBadgeIcon(badgeData.icon),
         badgeImageUrl: clampString(badgeData.imageUrl || '', 160000),
+        badgeShowBorder,
         note,
         awardedBy,
         updatedAt: serverTimestamp(),
@@ -3081,6 +3093,7 @@ export async function adminAwardCustomBadge(input: {
     badgeTier: sanitizeBadgeTier(badgeData.tier),
     badgeIcon: sanitizeBadgeIcon(badgeData.icon),
     badgeImageUrl: clampString(badgeData.imageUrl || '', 160000),
+    badgeShowBorder,
     note,
     awardedBy,
     awardedAt: serverTimestamp(),

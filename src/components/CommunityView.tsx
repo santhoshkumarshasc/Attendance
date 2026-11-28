@@ -560,26 +560,32 @@ export function CommunityView({ onNavigate }: CommunityViewProps) {
                   Admin Awarded Badges ({selectedMember.customBadges.length})
                 </p>
                 <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                  {selectedMember.customBadges.map((award) => (
-                    <div
-                      key={award.id}
-                      className="rounded-xl bg-black/10 border border-current/15 p-2 flex items-center gap-2.5"
-                    >
-                      <CustomBadgeEmblem
-                        title={award.badgeTitle}
-                        tier={award.badgeTier}
-                        icon={award.badgeIcon}
-                        imageUrl={award.badgeImageUrl}
-                        size="sm"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs font-extrabold uppercase truncate">{award.badgeTitle}</p>
-                        <p className="text-[11px] opacity-80 truncate">
-                          {award.note || award.badgeDescription}
-                        </p>
+                  {selectedMember.customBadges.map((award) => {
+                    const hasBorder = award.badgeShowBorder !== false;
+                    return (
+                      <div
+                        key={award.id}
+                        className={`rounded-xl bg-black/10 p-2 flex items-center gap-2.5 ${
+                          hasBorder ? 'border border-current/15' : ''
+                        }`}
+                      >
+                        <CustomBadgeEmblem
+                          title={award.badgeTitle}
+                          tier={award.badgeTier}
+                          icon={award.badgeIcon}
+                          imageUrl={award.badgeImageUrl}
+                          showBorder={hasBorder}
+                          size="sm"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-extrabold uppercase truncate">{award.badgeTitle}</p>
+                          <p className="text-[11px] opacity-80 truncate">
+                            {award.note || award.badgeDescription}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
