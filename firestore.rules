@@ -134,7 +134,10 @@ service cloud.firestore {
           'uid', 'fullName', 'email', 'photoUrl', 'rollNumber', 'registerNumber',
           'status', 'role', 'points', 'streamsAttended', 'lastAttendedVideoId',
           'bio', 'gamingHandle', 'favoriteGame', 'squadTag', 'discordTag',
-          'cardTheme', 'accentColor', 'avatarFrame', 'showHandlePublic', 'showGamePublic',
+          'cardTheme', 'accentColor', 'avatarFrame', 'avatarShape', 'fontStyle',
+          'customFontName', 'bannerUrl', 'bannerPreset', 'cardAnimation',
+          'customAnimationUrl', 'animationOpacity', 'nameEffect', 'statusMood',
+          'showHandlePublic', 'showGamePublic',
           'youtubeChannelId', 'youtubeChannelTitle', 'youtubeChannelHandle',
           'youtubeChannelAvatar', 'youtubeChannelUrl', 'youtubeSubscriberCount',
           'registeredAt', 'createdAt', 'updatedAt'
@@ -156,9 +159,19 @@ service cloud.firestore {
         && isOptionalString(data, 'favoriteGame', 80)
         && isOptionalString(data, 'squadTag', 32)
         && isOptionalString(data, 'discordTag', 64)
-        && (!('cardTheme' in data) || data.cardTheme == null || (data.cardTheme is string && data.cardTheme in ['white', 'black', 'red']))
-        && (!('accentColor' in data) || data.accentColor == null || (data.accentColor is string && data.accentColor in ['red', 'gold', 'emerald', 'cyan', 'violet']))
-        && (!('avatarFrame' in data) || data.avatarFrame == null || (data.avatarFrame is string && data.avatarFrame in ['none', 'accent', 'gold', 'glow']))
+        && (!('cardTheme' in data) || data.cardTheme == null || (data.cardTheme is string && data.cardTheme in ['white', 'black', 'red', 'midnight', 'emerald', 'royal', 'sunset', 'glass']))
+        && (!('accentColor' in data) || data.accentColor == null || (data.accentColor is string && data.accentColor in ['red', 'gold', 'emerald', 'cyan', 'violet', 'rose', 'amber', 'lime']))
+        && (!('avatarFrame' in data) || data.avatarFrame == null || (data.avatarFrame is string && data.avatarFrame in ['none', 'accent', 'gold', 'glow', 'rainbow', 'fire', 'cyber', 'pixel']))
+        && (!('avatarShape' in data) || data.avatarShape == null || (data.avatarShape is string && data.avatarShape in ['rounded', 'circle', 'hexagon', 'square']))
+        && (!('fontStyle' in data) || data.fontStyle == null || (data.fontStyle is string && data.fontStyle in ['outfit', 'press-start', 'orbitron', 'cinzel', 'bangers', 'oswald', 'jetbrains', 'playfair']))
+        && isOptionalString(data, 'customFontName', 64)
+        && isOptionalString(data, 'bannerUrl', 220000)
+        && (!('bannerPreset' in data) || data.bannerPreset == null || (data.bannerPreset is string && data.bannerPreset in ['none', 'crimson-forge', 'nether-portal', 'emerald-craft', 'golden-arena', 'cyber-grid', 'midnight-aurora', 'sunset-drift']))
+        && (!('cardAnimation' in data) || data.cardAnimation == null || (data.cardAnimation is string && data.cardAnimation in ['none', 'aurora', 'particles', 'shimmer', 'matrix', 'starfield', 'pulse-border', 'cyber-scan', 'confetti']))
+        && isOptionalString(data, 'customAnimationUrl', 1024)
+        && (!('animationOpacity' in data) || data.animationOpacity == null || (data.animationOpacity is int && data.animationOpacity >= 10 && data.animationOpacity <= 100))
+        && (!('nameEffect' in data) || data.nameEffect == null || (data.nameEffect is string && data.nameEffect in ['none', 'gradient', 'glow', 'outline', 'rainbow']))
+        && isOptionalString(data, 'statusMood', 48)
         && isOptionalBool(data, 'showHandlePublic')
         && isOptionalBool(data, 'showGamePublic')
         && isOptionalString(data, 'youtubeChannelId', 128)
@@ -180,7 +193,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'memberId', 'isPublic', 'fullName', 'photoUrl', 'gamingHandle', 'favoriteGame',
-          'squadTag', 'bio', 'cardTheme', 'accentColor', 'avatarFrame',
+          'squadTag', 'bio', 'cardTheme', 'accentColor', 'avatarFrame', 'avatarShape',
+          'fontStyle', 'customFontName', 'bannerUrl', 'bannerPreset', 'cardAnimation',
+          'customAnimationUrl', 'animationOpacity', 'nameEffect', 'statusMood',
           'youtubeChannelId', 'youtubeChannelTitle', 'youtubeChannelHandle',
           'youtubeChannelAvatar', 'youtubeChannelUrl', 'youtubeSubscriberCount',
           'points', 'streamsAttended', 'lastAttendedVideoId', 'recentAttendanceDates',
@@ -195,9 +210,19 @@ service cloud.firestore {
         && isOptionalString(data, 'favoriteGame', 80)
         && isOptionalString(data, 'squadTag', 32)
         && isOptionalString(data, 'bio', 300)
-        && (!('cardTheme' in data) || data.cardTheme == null || (data.cardTheme is string && data.cardTheme in ['white', 'black', 'red']))
-        && (!('accentColor' in data) || data.accentColor == null || (data.accentColor is string && data.accentColor in ['red', 'gold', 'emerald', 'cyan', 'violet']))
-        && (!('avatarFrame' in data) || data.avatarFrame == null || (data.avatarFrame is string && data.avatarFrame in ['none', 'accent', 'gold', 'glow']))
+        && (!('cardTheme' in data) || data.cardTheme == null || (data.cardTheme is string && data.cardTheme in ['white', 'black', 'red', 'midnight', 'emerald', 'royal', 'sunset', 'glass']))
+        && (!('accentColor' in data) || data.accentColor == null || (data.accentColor is string && data.accentColor in ['red', 'gold', 'emerald', 'cyan', 'violet', 'rose', 'amber', 'lime']))
+        && (!('avatarFrame' in data) || data.avatarFrame == null || (data.avatarFrame is string && data.avatarFrame in ['none', 'accent', 'gold', 'glow', 'rainbow', 'fire', 'cyber', 'pixel']))
+        && (!('avatarShape' in data) || data.avatarShape == null || (data.avatarShape is string && data.avatarShape in ['rounded', 'circle', 'hexagon', 'square']))
+        && (!('fontStyle' in data) || data.fontStyle == null || (data.fontStyle is string && data.fontStyle in ['outfit', 'press-start', 'orbitron', 'cinzel', 'bangers', 'oswald', 'jetbrains', 'playfair']))
+        && isOptionalString(data, 'customFontName', 64)
+        && isOptionalString(data, 'bannerUrl', 220000)
+        && (!('bannerPreset' in data) || data.bannerPreset == null || (data.bannerPreset is string && data.bannerPreset in ['none', 'crimson-forge', 'nether-portal', 'emerald-craft', 'golden-arena', 'cyber-grid', 'midnight-aurora', 'sunset-drift']))
+        && (!('cardAnimation' in data) || data.cardAnimation == null || (data.cardAnimation is string && data.cardAnimation in ['none', 'aurora', 'particles', 'shimmer', 'matrix', 'starfield', 'pulse-border', 'cyber-scan', 'confetti']))
+        && isOptionalString(data, 'customAnimationUrl', 1024)
+        && (!('animationOpacity' in data) || data.animationOpacity == null || (data.animationOpacity is int && data.animationOpacity >= 10 && data.animationOpacity <= 100))
+        && (!('nameEffect' in data) || data.nameEffect == null || (data.nameEffect is string && data.nameEffect in ['none', 'gradient', 'glow', 'outline', 'rainbow']))
+        && isOptionalString(data, 'statusMood', 48)
         && isOptionalString(data, 'youtubeChannelId', 128)
         && isOptionalString(data, 'youtubeChannelTitle', 120)
         && isOptionalString(data, 'youtubeChannelHandle', 80)
@@ -504,7 +529,10 @@ service cloud.firestore {
             && isYouTubeLinkUnchangedOrFirstLink(existing(), incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'photoUrl', 'bio', 'gamingHandle', 'favoriteGame', 'squadTag', 'discordTag',
-              'cardTheme', 'accentColor', 'avatarFrame', 'showHandlePublic', 'showGamePublic',
+              'cardTheme', 'accentColor', 'avatarFrame', 'avatarShape', 'fontStyle',
+              'customFontName', 'bannerUrl', 'bannerPreset', 'cardAnimation',
+              'customAnimationUrl', 'animationOpacity', 'nameEffect', 'statusMood',
+              'showHandlePublic', 'showGamePublic',
               'youtubeChannelId', 'youtubeChannelTitle', 'youtubeChannelHandle',
               'youtubeChannelAvatar', 'youtubeChannelUrl', 'youtubeSubscriberCount', 'updatedAt'
             ])
@@ -587,7 +615,9 @@ service cloud.firestore {
             && isYouTubeLinkUnchangedOrFirstLink(existing(), incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'photoUrl', 'bio', 'gamingHandle', 'favoriteGame', 'squadTag',
-              'cardTheme', 'accentColor', 'avatarFrame',
+              'cardTheme', 'accentColor', 'avatarFrame', 'avatarShape', 'fontStyle',
+              'customFontName', 'bannerUrl', 'bannerPreset', 'cardAnimation',
+              'customAnimationUrl', 'animationOpacity', 'nameEffect', 'statusMood',
               'youtubeChannelId', 'youtubeChannelTitle', 'youtubeChannelHandle',
               'youtubeChannelAvatar', 'youtubeChannelUrl', 'youtubeSubscriberCount', 'updatedAt'
             ])

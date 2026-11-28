@@ -84,15 +84,54 @@
         },
         "cardTheme": {
           "type": "string",
-          "enum": ["white", "black", "red"]
+          "enum": ["white", "black", "red", "midnight", "emerald", "royal", "sunset", "glass"]
         },
         "accentColor": {
           "type": "string",
-          "enum": ["red", "gold", "emerald", "cyan", "violet"]
+          "enum": ["red", "gold", "emerald", "cyan", "violet", "rose", "amber", "lime"]
         },
         "avatarFrame": {
           "type": "string",
-          "enum": ["none", "accent", "gold", "glow"]
+          "enum": ["none", "accent", "gold", "glow", "rainbow", "fire", "cyber", "pixel"]
+        },
+        "avatarShape": {
+          "type": "string",
+          "enum": ["rounded", "circle", "hexagon", "square"]
+        },
+        "fontStyle": {
+          "type": "string",
+          "enum": ["outfit", "press-start", "orbitron", "cinzel", "bangers", "oswald", "jetbrains", "playfair"]
+        },
+        "customFontName": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "bannerUrl": {
+          "type": "string",
+          "maxLength": 220000
+        },
+        "bannerPreset": {
+          "type": "string",
+          "enum": ["none", "crimson-forge", "nether-portal", "emerald-craft", "golden-arena", "cyber-grid", "midnight-aurora", "sunset-drift"]
+        },
+        "cardAnimation": {
+          "type": "string",
+          "enum": ["none", "aurora", "particles", "shimmer", "matrix", "starfield", "pulse-border", "cyber-scan", "confetti"]
+        },
+        "customAnimationUrl": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "animationOpacity": {
+          "type": "number"
+        },
+        "nameEffect": {
+          "type": "string",
+          "enum": ["none", "gradient", "glow", "outline", "rainbow"]
+        },
+        "statusMood": {
+          "type": "string",
+          "maxLength": 48
         },
         "showHandlePublic": {
           "type": "boolean"
@@ -191,15 +230,54 @@
         },
         "cardTheme": {
           "type": "string",
-          "enum": ["white", "black", "red"]
+          "enum": ["white", "black", "red", "midnight", "emerald", "royal", "sunset", "glass"]
         },
         "accentColor": {
           "type": "string",
-          "enum": ["red", "gold", "emerald", "cyan", "violet"]
+          "enum": ["red", "gold", "emerald", "cyan", "violet", "rose", "amber", "lime"]
         },
         "avatarFrame": {
           "type": "string",
-          "enum": ["none", "accent", "gold", "glow"]
+          "enum": ["none", "accent", "gold", "glow", "rainbow", "fire", "cyber", "pixel"]
+        },
+        "avatarShape": {
+          "type": "string",
+          "enum": ["rounded", "circle", "hexagon", "square"]
+        },
+        "fontStyle": {
+          "type": "string",
+          "enum": ["outfit", "press-start", "orbitron", "cinzel", "bangers", "oswald", "jetbrains", "playfair"]
+        },
+        "customFontName": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "bannerUrl": {
+          "type": "string",
+          "maxLength": 220000
+        },
+        "bannerPreset": {
+          "type": "string",
+          "enum": ["none", "crimson-forge", "nether-portal", "emerald-craft", "golden-arena", "cyber-grid", "midnight-aurora", "sunset-drift"]
+        },
+        "cardAnimation": {
+          "type": "string",
+          "enum": ["none", "aurora", "particles", "shimmer", "matrix", "starfield", "pulse-border", "cyber-scan", "confetti"]
+        },
+        "customAnimationUrl": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "animationOpacity": {
+          "type": "number"
+        },
+        "nameEffect": {
+          "type": "string",
+          "enum": ["none", "gradient", "glow", "outline", "rainbow"]
+        },
+        "statusMood": {
+          "type": "string",
+          "maxLength": 48
         },
         "youtubeChannelId": {
           "type": "string",

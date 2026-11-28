@@ -15,33 +15,30 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
 import { subscribeToCommunityChanges } from '../lib/firebaseBackend';
+import {
+  ACCENT_STYLES,
+  getNameEffectClass,
+  resolveProfileFontFamily,
+  sanitizeAccentColor,
+  sanitizeCardTheme,
+  THEME_CARD_STYLES,
+  useDynamicGoogleFont,
+} from '../lib/profileStyles';
 import { CustomBadgeEmblem, PublicCustomBadgesRow } from './AchievementBadgeEmblem';
+import {
+  ProfileAnimationLayer,
+  ProfileBannerStrip,
+  StyledProfileAvatar,
+} from './ProfileAnimationLayer';
 import type {
   AppPage,
   CommunityHubResponse,
-  ProfileAccentColor,
   PublicRosterMember,
 } from '../types/app';
 
 interface CommunityViewProps {
   onNavigate: (page: AppPage) => void;
 }
-
-const ACCENT_AVATAR_BG: Record<ProfileAccentColor, string> = {
-  red: 'bg-[#7C1826] text-white',
-  gold: 'bg-amber-500 text-[#2B0B10]',
-  emerald: 'bg-emerald-600 text-white',
-  cyan: 'bg-cyan-600 text-white',
-  violet: 'bg-violet-600 text-white',
-};
-
-const ACCENT_TEXT: Record<ProfileAccentColor, string> = {
-  red: 'text-[#7C1826]',
-  gold: 'text-amber-700',
-  emerald: 'text-emerald-700',
-  cyan: 'text-cyan-700',
-  violet: 'text-violet-700',
-};
 
 export function CommunityView({ onNavigate }: CommunityViewProps) {
   const { user, signInWithGoogle, authBusy } = useAuth();
@@ -408,62 +405,76 @@ export function CommunityView({ onNavigate }: CommunityViewProps) {
           </p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredRoster.map((member) => (
-              <button
-                key={member.memberId}
-                type="button"
-                onClick={() => setSelectedMember(member)}
-                className="text-left rounded-2xl bg-[#FDF4F4] border border-[#7C1826]/15 hover:border-[#7C1826]/50 p-5 space-y-3 transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-3.5">
-                  {member.photoUrl ? (
-                    <img
-                      src={member.photoUrl}
-                      alt={member.fullName}
-                      referrerPolicy="no-referrer"
-                      className="w-12 h-12 rounded-xl object-cover border border-[#7C1826]/20 shrink-0"
+            {filteredRoster.map((member) => {
+              const safeAccent = sanitizeAccentColor(member.accentColor);
+              const fontMeta = resolveProfileFontFamily(member.fontStyle, member.customFontName);
+              const hasBanner = Boolean(member.bannerUrl || (member.bannerPreset && member.bannerPreset !== 'none'));
+              return (
+                <button
+                  key={member.memberId}
+                  type="button"
+                  onClick={() => setSelectedMember(member)}
+                  className="text-left rounded-2xl bg-[#FDF4F4] border border-[#7C1826]/15 hover:border-[#7C1826]/50 overflow-hidden transition-colors cursor-pointer flex flex-col"
+                >
+                  {hasBanner && (
+                    <ProfileBannerStrip
+                      bannerUrl={member.bannerUrl}
+                      bannerPreset={member.bannerPreset}
+                      heightClass="h-16"
                     />
-                  ) : (
-                    <div
-                      className={`w-12 h-12 rounded-xl font-display font-bold text-lg flex items-center justify-center shrink-0 ${
-                        ACCENT_AVATAR_BG[member.accentColor]
-                      }`}
-                    >
-                      {member.fullName.charAt(0).toUpperCase()}
-                    </div>
                   )}
+                  <div className={`p-5 space-y-3 flex-1 flex flex-col justify-between ${hasBanner ? 'pt-3.5' : ''}`}>
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-3.5">
+                        <StyledProfileAvatar
+                          photoUrl={member.photoUrl}
+                          name={member.fullName}
+                          accentColor={safeAccent}
+                          avatarFrame={member.avatarFrame}
+                          avatarShape={member.avatarShape}
+                          sizeClass="w-12 h-12"
+                          textSizeClass="text-lg"
+                        />
 
-                  <div className="min-w-0 flex-1">
-                    <p className="font-display text-lg font-bold uppercase text-[#2B0B10] truncate">
-                      {member.youtubeChannelTitle || member.fullName}
-                    </p>
-                    <p className={`text-xs font-mono truncate flex items-center gap-1.5 ${ACCENT_TEXT[member.accentColor]}`}>
-                      {member.youtubeChannelHandle && <Youtube className="w-3.5 h-3.5 text-red-600 shrink-0" />}
+                        <div className="min-w-0 flex-1">
+                          <p
+                            style={{ fontFamily: fontMeta.fontFamily }}
+                            className={`text-lg font-bold uppercase text-[#2B0B10] truncate ${fontMeta.scaleClass}`}
+                          >
+                            {member.youtubeChannelTitle || member.fullName}
+                          </p>
+                          <p
+                            className={`text-xs font-mono truncate flex items-center gap-1.5 ${ACCENT_STYLES[safeAccent].textOnLight}`}
+                          >
+                            {member.youtubeChannelHandle && <Youtube className="w-3.5 h-3.5 text-red-600 shrink-0" />}
+                            <span className="truncate">
+                              {member.youtubeChannelHandle || member.gamingHandle || member.rankTier}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+
+                      {member.bio && (
+                        <p className="text-xs text-[#2B0B10]/80 line-clamp-2 leading-relaxed">{member.bio}</p>
+                      )}
+
+                      {member.customBadges && member.customBadges.length > 0 && (
+                        <PublicCustomBadgesRow customBadges={member.customBadges} maxVisible={2} />
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#7C1826]/10 text-[11px] text-[#6E1420]/80">
                       <span className="truncate">
-                        {member.youtubeChannelHandle || member.gamingHandle || member.rankTier}
+                        {[member.squadTag, member.favoriteGame, member.rankTier].filter(Boolean).join(' · ')}
                       </span>
-                    </p>
+                      <span className="font-mono font-bold text-[#2B0B10] tabular-nums shrink-0">
+                        {member.points} pts
+                      </span>
+                    </div>
                   </div>
-                </div>
-
-                {member.bio && (
-                  <p className="text-xs text-[#2B0B10]/80 line-clamp-2 leading-relaxed">{member.bio}</p>
-                )}
-
-                {member.customBadges && member.customBadges.length > 0 && (
-                  <PublicCustomBadgesRow customBadges={member.customBadges} maxVisible={2} />
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#7C1826]/10 text-[11px] text-[#6E1420]/80">
-                  <span className="truncate">
-                    {[member.squadTag, member.favoriteGame, member.rankTier].filter(Boolean).join(' · ')}
-                  </span>
-                  <span className="font-mono font-bold text-[#2B0B10] tabular-nums shrink-0">
-                    {member.points} pts
-                  </span>
-                </div>
-              </button>
-            ))}
+                </button>
+              );
+            })}
           </div>
         )}
 
@@ -474,154 +485,184 @@ export function CommunityView({ onNavigate }: CommunityViewProps) {
 
       {/* Public Member Card Modal */}
       {selectedMember && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-[#2B0B10]/60 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div
-            className={`max-w-md w-full rounded-3xl border p-6 space-y-5 shadow-2xl ${
-              selectedMember.cardTheme === 'red'
-                ? 'crimson-panel border-white/25 text-white'
-                : selectedMember.cardTheme === 'black'
-                ? 'bg-[#18070A] border-[#7C1826]/40 text-white'
-                : 'bg-[#FFFDFD] border-[#7C1826]/25 text-[#2B0B10]'
-            }`}
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex items-center gap-4 min-w-0">
-                {selectedMember.photoUrl ? (
-                  <img
-                    src={selectedMember.photoUrl}
-                    alt={selectedMember.fullName}
-                    referrerPolicy="no-referrer"
-                    className="w-16 h-16 rounded-2xl object-cover border border-white/25 shrink-0"
-                  />
-                ) : (
-                  <div
-                    className={`w-16 h-16 rounded-2xl font-display text-2xl font-bold flex items-center justify-center shrink-0 ${
-                      ACCENT_AVATAR_BG[selectedMember.accentColor]
-                    }`}
-                  >
-                    {selectedMember.fullName.charAt(0).toUpperCase()}
-                  </div>
-                )}
-                <div className="min-w-0">
-                  <h3 className="font-display text-2xl font-bold uppercase truncate">
-                    {selectedMember.youtubeChannelTitle || selectedMember.fullName}
-                  </h3>
-                  {selectedMember.youtubeChannelHandle ? (
-                    <p className="text-xs font-mono opacity-90 flex items-center gap-1.5">
-                      <Youtube className="w-3.5 h-3.5 text-red-500" />
-                      <span>{selectedMember.youtubeChannelHandle}</span>
-                    </p>
-                  ) : selectedMember.gamingHandle ? (
-                    <p className="text-xs font-mono opacity-90 flex items-center gap-1.5">
-                      <Gamepad2 className="w-3.5 h-3.5" />
-                      <span>{selectedMember.gamingHandle}</span>
-                    </p>
-                  ) : null}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedMember(null)}
-                aria-label="Close member card"
-                className="p-1.5 rounded-lg hover:bg-black/10 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {selectedMember.bio && (
-              <p className="text-xs opacity-90 leading-relaxed">{selectedMember.bio}</p>
-            )}
-
-            <div className="grid grid-cols-3 gap-3 text-center text-xs pt-2">
-              <div className="rounded-xl bg-black/10 border border-current/15 p-3">
-                <p className="opacity-70 text-[10px] uppercase font-bold">Tier</p>
-                <p className="font-bold mt-0.5 truncate">{selectedMember.rankTier}</p>
-              </div>
-              <div className="rounded-xl bg-black/10 border border-current/15 p-3">
-                <p className="opacity-70 text-[10px] uppercase font-bold">Points</p>
-                <p className="font-mono font-bold mt-0.5 tabular-nums">{selectedMember.points}</p>
-              </div>
-              <div className="rounded-xl bg-black/10 border border-current/15 p-3">
-                <p className="opacity-70 text-[10px] uppercase font-bold">Streams</p>
-                <p className="font-mono font-bold mt-0.5 tabular-nums">
-                  {selectedMember.streamsAttended}
-                </p>
-              </div>
-            </div>
-
-            {selectedMember.customBadges && selectedMember.customBadges.length > 0 && (
-              <div className="space-y-2 pt-2 border-t border-current/15">
-                <p className="text-[10px] font-bold uppercase tracking-widest opacity-80">
-                  Admin Awarded Badges ({selectedMember.customBadges.length})
-                </p>
-                <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                  {selectedMember.customBadges.map((award) => {
-                    const hasBorder = award.badgeShowBorder !== false;
-                    return (
-                      <div
-                        key={award.id}
-                        className={`rounded-xl bg-black/10 p-2 flex items-center gap-2.5 ${
-                          hasBorder ? 'border border-current/15' : ''
-                        }`}
-                      >
-                        <CustomBadgeEmblem
-                          title={award.badgeTitle}
-                          tier={award.badgeTier}
-                          icon={award.badgeIcon}
-                          imageUrl={award.badgeImageUrl}
-                          showBorder={hasBorder}
-                          size="sm"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs font-extrabold uppercase truncate">{award.badgeTitle}</p>
-                          <p className="text-[11px] opacity-80 truncate">
-                            {award.note || award.badgeDescription}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {(selectedMember.squadTag || selectedMember.favoriteGame || selectedMember.youtubeChannelUrl) && (
-              <div className="flex flex-wrap items-center justify-between gap-3 text-xs pt-2 border-t border-current/15 opacity-90">
-                <div className="flex flex-wrap items-center gap-3">
-                  {selectedMember.squadTag && (
-                    <span className="inline-flex items-center gap-1 font-semibold">
-                      <Tag className="w-3.5 h-3.5" />
-                      <span>{selectedMember.squadTag}</span>
-                    </span>
-                  )}
-                  {selectedMember.favoriteGame && (
-                    <span className="inline-flex items-center gap-1 font-semibold">
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>Main: {selectedMember.favoriteGame}</span>
-                    </span>
-                  )}
-                </div>
-                {selectedMember.youtubeChannelUrl && (
-                  <a
-                    href={selectedMember.youtubeChannelUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-bold hover:underline"
-                  >
-                    <span>YouTube Channel</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
+        <CommunityMemberModal member={selectedMember} onClose={() => setSelectedMember(null)} />
       )}
+    </div>
+  );
+}
+
+function CommunityMemberModal({
+  member,
+  onClose,
+}: {
+  member: PublicRosterMember;
+  onClose: () => void;
+}) {
+  useDynamicGoogleFont(member.customFontName);
+  const safeTheme = sanitizeCardTheme(member.cardTheme);
+  const safeAccent = sanitizeAccentColor(member.accentColor);
+  const themeStyle = THEME_CARD_STYLES[safeTheme];
+  const fontMeta = resolveProfileFontFamily(member.fontStyle, member.customFontName);
+  const nameEffectClass = getNameEffectClass(member.nameEffect, safeAccent, themeStyle.isLight);
+  const hasBanner = Boolean(member.bannerUrl || (member.bannerPreset && member.bannerPreset !== 'none'));
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 bg-[#2B0B10]/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+    >
+      <div
+        className={`relative max-w-md w-full rounded-3xl border shadow-2xl overflow-hidden my-auto ${themeStyle.container}`}
+      >
+        <ProfileAnimationLayer
+          animation={member.cardAnimation}
+          customAnimationUrl={member.customAnimationUrl}
+          animationOpacity={member.animationOpacity}
+          accentColor={safeAccent}
+        />
+
+        {hasBanner && (
+          <ProfileBannerStrip
+            bannerUrl={member.bannerUrl}
+            bannerPreset={member.bannerPreset}
+            heightClass="h-28"
+            overlayText={member.statusMood || undefined}
+          />
+        )}
+
+        <div className={`relative z-10 p-6 space-y-5 ${hasBanner ? 'pt-4' : ''}`}>
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-center gap-4 min-w-0">
+              <div className={hasBanner ? '-mt-10' : ''}>
+                <StyledProfileAvatar
+                  photoUrl={member.photoUrl}
+                  name={member.fullName}
+                  accentColor={safeAccent}
+                  avatarFrame={member.avatarFrame}
+                  avatarShape={member.avatarShape}
+                  sizeClass="w-16 h-16"
+                  textSizeClass="text-2xl"
+                />
+              </div>
+              <div className="min-w-0">
+                <h3
+                  style={{ fontFamily: fontMeta.fontFamily }}
+                  className={`text-2xl font-extrabold uppercase truncate ${fontMeta.scaleClass} ${themeStyle.heading} ${nameEffectClass}`}
+                >
+                  {member.youtubeChannelTitle || member.fullName}
+                </h3>
+                {member.youtubeChannelHandle ? (
+                  <p className="text-xs font-mono opacity-90 flex items-center gap-1.5">
+                    <Youtube className="w-3.5 h-3.5 text-red-500" />
+                    <span>{member.youtubeChannelHandle}</span>
+                  </p>
+                ) : member.gamingHandle ? (
+                  <p className="text-xs font-mono opacity-90 flex items-center gap-1.5">
+                    <Gamepad2 className="w-3.5 h-3.5" />
+                    <span>{member.gamingHandle}</span>
+                  </p>
+                ) : null}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close member card"
+              className="p-1.5 rounded-lg hover:bg-black/10 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {!hasBanner && member.statusMood && (
+            <p className={`text-xs font-semibold ${themeStyle.metaText}`}>{member.statusMood}</p>
+          )}
+
+          {member.bio && <p className="text-xs opacity-90 leading-relaxed">{member.bio}</p>}
+
+          <div className="grid grid-cols-3 gap-3 text-center text-xs pt-2">
+            <div className="rounded-xl bg-black/10 border border-current/15 p-3">
+              <p className="opacity-70 text-[10px] uppercase font-bold">Tier</p>
+              <p className="font-bold mt-0.5 truncate">{member.rankTier}</p>
+            </div>
+            <div className="rounded-xl bg-black/10 border border-current/15 p-3">
+              <p className="opacity-70 text-[10px] uppercase font-bold">Points</p>
+              <p className="font-mono font-bold mt-0.5 tabular-nums">{member.points}</p>
+            </div>
+            <div className="rounded-xl bg-black/10 border border-current/15 p-3">
+              <p className="opacity-70 text-[10px] uppercase font-bold">Streams</p>
+              <p className="font-mono font-bold mt-0.5 tabular-nums">{member.streamsAttended}</p>
+            </div>
+          </div>
+
+          {member.customBadges && member.customBadges.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-current/15">
+              <p className="text-[10px] font-bold uppercase tracking-widest opacity-80">
+                Admin Awarded Badges ({member.customBadges.length})
+              </p>
+              <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                {member.customBadges.map((award) => {
+                  const hasBorder = award.badgeShowBorder !== false;
+                  return (
+                    <div
+                      key={award.id}
+                      className={`rounded-xl bg-black/10 p-2 flex items-center gap-2.5 ${
+                        hasBorder ? 'border border-current/15' : ''
+                      }`}
+                    >
+                      <CustomBadgeEmblem
+                        title={award.badgeTitle}
+                        tier={award.badgeTier}
+                        icon={award.badgeIcon}
+                        imageUrl={award.badgeImageUrl}
+                        showBorder={hasBorder}
+                        size="sm"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-extrabold uppercase truncate">{award.badgeTitle}</p>
+                        <p className="text-[11px] opacity-80 truncate">
+                          {award.note || award.badgeDescription}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {(member.squadTag || member.favoriteGame || member.youtubeChannelUrl) && (
+            <div className="flex flex-wrap items-center justify-between gap-3 text-xs pt-2 border-t border-current/15 opacity-90">
+              <div className="flex flex-wrap items-center gap-3">
+                {member.squadTag && (
+                  <span className="inline-flex items-center gap-1 font-semibold">
+                    <Tag className="w-3.5 h-3.5" />
+                    <span>{member.squadTag}</span>
+                  </span>
+                )}
+                {member.favoriteGame && (
+                  <span className="inline-flex items-center gap-1 font-semibold">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Main: {member.favoriteGame}</span>
+                  </span>
+                )}
+              </div>
+              {member.youtubeChannelUrl && (
+                <a
+                  href={member.youtubeChannelUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-bold hover:underline"
+                >
+                  <span>YouTube Channel</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

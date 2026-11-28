@@ -14,16 +14,22 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
 import { subscribeToPublicProfilesChanges } from '../lib/firebaseBackend';
+import {
+  ACCENT_STYLES,
+  getNameEffectClass,
+  resolveProfileFontFamily,
+  sanitizeAccentColor,
+  sanitizeCardTheme,
+  THEME_CARD_STYLES,
+  useDynamicGoogleFont,
+} from '../lib/profileStyles';
 import { CustomBadgeEmblem, PublicCustomBadgesRow } from './AchievementBadgeEmblem';
+import {
+  ProfileAnimationLayer,
+  ProfileBannerStrip,
+  StyledProfileAvatar,
+} from './ProfileAnimationLayer';
 import type { LeaderboardEntry, ProfileAccentColor } from '../types/app';
-
-const ACCENT_BADGE_BG: Record<ProfileAccentColor, string> = {
-  red: 'bg-[#7C1826] text-white',
-  gold: 'bg-amber-500 text-[#2B0B10]',
-  emerald: 'bg-emerald-600 text-white',
-  cyan: 'bg-cyan-600 text-white',
-  violet: 'bg-violet-600 text-white',
-};
 
 function formatCompactPoints(points: number): string {
   if (points >= 1_000_000_000) return `${(points / 1_000_000_000).toFixed(2).replace(/\.00$/, '')}B`;
@@ -43,6 +49,7 @@ function MemberAvatar({
   className: string;
 }) {
   const [failed, setFailed] = useState(false);
+  const safeAccent = sanitizeAccentColor(accent);
 
   if (src && !failed) {
     return (
@@ -58,7 +65,7 @@ function MemberAvatar({
 
   return (
     <div
-      className={`${className} font-display font-extrabold flex items-center justify-center ${ACCENT_BADGE_BG[accent]}`}
+      className={`${className} font-display font-extrabold flex items-center justify-center ${ACCENT_STYLES[safeAccent].avatarBg}`}
     >
       {name.charAt(0).toUpperCase()}
     </div>
@@ -562,146 +569,186 @@ export function LeaderboardView() {
 
       {/* YouTube Channel / Viewer Preview Modal */}
       {selectedEntry && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-[#2B0B10]/60 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div className="max-w-md w-full rounded-3xl bg-[#FFFDFD] border border-[#7C1826]/25 text-[#2B0B10] p-6 space-y-5 shadow-2xl">
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex items-center gap-4 min-w-0">
-                <MemberAvatar
-                  src={selectedEntry.youtubeChannelAvatar || selectedEntry.photoUrl}
-                  name={selectedEntry.youtubeChannelTitle || selectedEntry.fullName}
-                  accent={selectedEntry.accentColor || 'red'}
-                  className="w-16 h-16 rounded-2xl border border-[#7C1826]/25 shrink-0 text-2xl"
-                />
-                <div className="min-w-0">
-                  <p className="text-[11px] font-mono uppercase text-[#7C1826] font-bold">
-                    Rank #{selectedEntry.rank} · {selectedEntry.rankTier || 'Viewer'}
-                  </p>
-                  <h3 className="font-display text-xl font-bold uppercase truncate mt-0.5 text-[#2B0B10]">
-                    {selectedEntry.youtubeChannelTitle || selectedEntry.fullName}
-                  </h3>
-                  {(selectedEntry.youtubeChannelHandle || selectedEntry.gamingHandle) && (
-                    <p className="text-xs font-mono text-[#6E1420]/80 truncate flex items-center gap-1.5 mt-0.5">
-                      {selectedEntry.youtubeChannelHandle ? (
-                        <Youtube className="w-3.5 h-3.5 text-[#7C1826] shrink-0" />
-                      ) : (
-                        <Gamepad2 className="w-3.5 h-3.5 text-[#7C1826] shrink-0" />
-                      )}
-                      <span>{selectedEntry.youtubeChannelHandle || selectedEntry.gamingHandle}</span>
-                    </p>
-                  )}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedEntry(null)}
-                aria-label="Close channel preview"
-                className="p-1.5 rounded-lg text-[#6E1420]/70 hover:text-[#2B0B10] hover:bg-[#FDF4F4] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {selectedEntry.bio && (
-              <p className="text-xs text-[#6E1420]/85 leading-relaxed">{selectedEntry.bio}</p>
-            )}
-
-            <div className="grid grid-cols-3 gap-3 text-center text-xs">
-              <div className="rounded-xl bg-[#FDF4F4] border border-[#7C1826]/15 p-3">
-                <p className="text-[#6E1420]/70 text-[10px] uppercase font-bold">Points</p>
-                <p className="font-mono font-bold text-[#7C1826] mt-0.5 tabular-nums">
-                  {selectedEntry.points.toLocaleString()}
-                </p>
-              </div>
-              <div className="rounded-xl bg-[#FDF4F4] border border-[#7C1826]/15 p-3">
-                <p className="text-[#6E1420]/70 text-[10px] uppercase font-bold">Streams</p>
-                <p className="font-mono font-bold text-[#2B0B10] mt-0.5 tabular-nums">
-                  {selectedEntry.streamsAttended}
-                </p>
-              </div>
-              <div className="rounded-xl bg-[#FDF4F4] border border-[#7C1826]/15 p-3">
-                <p className="text-[#6E1420]/70 text-[10px] uppercase font-bold">Subscribers</p>
-                <p className="font-mono font-bold text-[#2B0B10] mt-0.5 tabular-nums">
-                  {selectedEntry.youtubeSubscriberCount
-                    ? formatCompactPoints(selectedEntry.youtubeSubscriberCount)
-                    : '—'}
-                </p>
-              </div>
-            </div>
-
-            {selectedEntry.customBadges && selectedEntry.customBadges.length > 0 && (
-              <div className="space-y-2 pt-2 border-t border-[#7C1826]/12">
-                <p className="text-[10px] font-bold uppercase tracking-widest text-[#7C1826]">
-                  Admin Awarded Badges ({selectedEntry.customBadges.length})
-                </p>
-                <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
-                  {selectedEntry.customBadges.map((award) => {
-                    const hasBorder = award.badgeShowBorder !== false;
-                    return (
-                      <div
-                        key={award.id}
-                        className={`rounded-xl bg-[#FDF4F4] p-2.5 flex items-center gap-2.5 ${
-                          hasBorder ? 'border border-[#7C1826]/15' : ''
-                        }`}
-                      >
-                        <CustomBadgeEmblem
-                          title={award.badgeTitle}
-                          tier={award.badgeTier}
-                          icon={award.badgeIcon}
-                          imageUrl={award.badgeImageUrl}
-                          showBorder={hasBorder}
-                          size="sm"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs font-extrabold uppercase text-[#2B0B10] truncate">
-                            {award.badgeTitle}
-                          </p>
-                          <p className="text-[11px] text-[#6E1420]/80 truncate">
-                            {award.note || award.badgeDescription}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {(selectedEntry.squadTag || selectedEntry.favoriteGame) && (
-              <div className="flex flex-wrap items-center gap-3 text-xs pt-2 border-t border-[#7C1826]/12 text-[#6E1420]">
-                {selectedEntry.squadTag && (
-                  <span className="inline-flex items-center gap-1 font-semibold">
-                    <Tag className="w-3.5 h-3.5 text-[#7C1826]" />
-                    <span>{selectedEntry.squadTag}</span>
-                  </span>
-                )}
-                {selectedEntry.favoriteGame && (
-                  <span className="inline-flex items-center gap-1 font-semibold">
-                    <Sparkles className="w-3.5 h-3.5 text-[#7C1826]" />
-                    <span>Main: {selectedEntry.favoriteGame}</span>
-                  </span>
-                )}
-              </div>
-            )}
-
-            {selectedEntry.youtubeChannelUrl && (
-              <a
-                href={selectedEntry.youtubeChannelUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn-smooth w-full py-2.5 px-4 rounded-xl bg-[#7C1826] hover:bg-[#6E1420] text-white text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-colors"
-              >
-                <Youtube className="w-4 h-4" />
-                <span>Open YouTube Channel</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            )}
-          </div>
-        </div>
+        <LeaderboardMemberModal entry={selectedEntry} onClose={() => setSelectedEntry(null)} />
       )}
+    </div>
+  );
+}
+
+function LeaderboardMemberModal({
+  entry,
+  onClose,
+}: {
+  entry: LeaderboardEntry;
+  onClose: () => void;
+}) {
+  useDynamicGoogleFont(entry.customFontName);
+  const safeTheme = sanitizeCardTheme(entry.cardTheme || 'white');
+  const safeAccent = sanitizeAccentColor(entry.accentColor || 'red');
+  const themeStyle = THEME_CARD_STYLES[safeTheme];
+  const fontMeta = resolveProfileFontFamily(entry.fontStyle, entry.customFontName);
+  const nameEffectClass = getNameEffectClass(entry.nameEffect, safeAccent, themeStyle.isLight);
+  const hasBanner = Boolean(entry.bannerUrl || (entry.bannerPreset && entry.bannerPreset !== 'none'));
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 bg-[#2B0B10]/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+    >
+      <div
+        className={`relative max-w-md w-full rounded-3xl border shadow-2xl overflow-hidden my-auto ${themeStyle.container}`}
+      >
+        <ProfileAnimationLayer
+          animation={entry.cardAnimation}
+          customAnimationUrl={entry.customAnimationUrl}
+          animationOpacity={entry.animationOpacity}
+          accentColor={safeAccent}
+        />
+
+        {hasBanner && (
+          <ProfileBannerStrip
+            bannerUrl={entry.bannerUrl}
+            bannerPreset={entry.bannerPreset}
+            heightClass="h-28"
+            overlayText={entry.statusMood || undefined}
+          />
+        )}
+
+        <div className={`relative z-10 p-6 space-y-5 ${hasBanner ? 'pt-4' : ''}`}>
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-center gap-4 min-w-0">
+              <div className={hasBanner ? '-mt-10' : ''}>
+                <StyledProfileAvatar
+                  photoUrl={entry.photoUrl || entry.youtubeChannelAvatar}
+                  name={entry.youtubeChannelTitle || entry.fullName}
+                  accentColor={safeAccent}
+                  avatarFrame={entry.avatarFrame}
+                  avatarShape={entry.avatarShape}
+                  sizeClass="w-16 h-16"
+                  textSizeClass="text-2xl"
+                />
+              </div>
+              <div className="min-w-0">
+                <p className={`text-[11px] font-mono uppercase font-bold ${themeStyle.metaText}`}>
+                  Rank #{entry.rank} · {entry.rankTier || 'Viewer'}
+                </p>
+                <h3
+                  style={{ fontFamily: fontMeta.fontFamily }}
+                  className={`text-xl font-extrabold uppercase truncate mt-0.5 ${fontMeta.scaleClass} ${themeStyle.heading} ${nameEffectClass}`}
+                >
+                  {entry.youtubeChannelTitle || entry.fullName}
+                </h3>
+                {(entry.youtubeChannelHandle || entry.gamingHandle) && (
+                  <p className={`text-xs font-mono truncate flex items-center gap-1.5 mt-0.5 ${themeStyle.subtext}`}>
+                    {entry.youtubeChannelHandle ? (
+                      <Youtube className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                    ) : (
+                      <Gamepad2 className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>{entry.youtubeChannelHandle || entry.gamingHandle}</span>
+                  </p>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close channel preview"
+              className="p-1.5 rounded-lg opacity-75 hover:opacity-100 hover:bg-black/10 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {!hasBanner && entry.statusMood && (
+            <p className={`text-xs font-semibold ${themeStyle.metaText}`}>{entry.statusMood}</p>
+          )}
+
+          {entry.bio && <p className={`text-xs leading-relaxed ${themeStyle.subtext}`}>{entry.bio}</p>}
+
+          <div className="grid grid-cols-3 gap-3 text-center text-xs">
+            <div className="rounded-xl bg-black/10 border border-current/15 p-3">
+              <p className="opacity-70 text-[10px] uppercase font-bold">Points</p>
+              <p className="font-mono font-bold mt-0.5 tabular-nums">{entry.points.toLocaleString()}</p>
+            </div>
+            <div className="rounded-xl bg-black/10 border border-current/15 p-3">
+              <p className="opacity-70 text-[10px] uppercase font-bold">Streams</p>
+              <p className="font-mono font-bold mt-0.5 tabular-nums">{entry.streamsAttended}</p>
+            </div>
+            <div className="rounded-xl bg-black/10 border border-current/15 p-3">
+              <p className="opacity-70 text-[10px] uppercase font-bold">Subscribers</p>
+              <p className="font-mono font-bold mt-0.5 tabular-nums">
+                {entry.youtubeSubscriberCount ? formatCompactPoints(entry.youtubeSubscriberCount) : '—'}
+              </p>
+            </div>
+          </div>
+
+          {entry.customBadges && entry.customBadges.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-current/15">
+              <p className="text-[10px] font-bold uppercase tracking-widest opacity-80">
+                Admin Awarded Badges ({entry.customBadges.length})
+              </p>
+              <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
+                {entry.customBadges.map((award) => {
+                  const hasBorder = award.badgeShowBorder !== false;
+                  return (
+                    <div
+                      key={award.id}
+                      className={`rounded-xl bg-black/10 p-2.5 flex items-center gap-2.5 ${
+                        hasBorder ? 'border border-current/15' : ''
+                      }`}
+                    >
+                      <CustomBadgeEmblem
+                        title={award.badgeTitle}
+                        tier={award.badgeTier}
+                        icon={award.badgeIcon}
+                        imageUrl={award.badgeImageUrl}
+                        showBorder={hasBorder}
+                        size="sm"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-extrabold uppercase truncate">{award.badgeTitle}</p>
+                        <p className="text-[11px] opacity-80 truncate">{award.note || award.badgeDescription}</p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {(entry.squadTag || entry.favoriteGame) && (
+            <div className="flex flex-wrap items-center gap-3 text-xs pt-2 border-t border-current/15 opacity-90">
+              {entry.squadTag && (
+                <span className="inline-flex items-center gap-1 font-semibold">
+                  <Tag className="w-3.5 h-3.5" />
+                  <span>{entry.squadTag}</span>
+                </span>
+              )}
+              {entry.favoriteGame && (
+                <span className="inline-flex items-center gap-1 font-semibold">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Main: {entry.favoriteGame}</span>
+                </span>
+              )}
+            </div>
+          )}
+
+          {entry.youtubeChannelUrl && (
+            <a
+              href={entry.youtubeChannelUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-smooth w-full py-2.5 px-4 rounded-xl bg-[#7C1826] hover:bg-[#6E1420] text-white text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-colors"
+            >
+              <Youtube className="w-4 h-4" />
+              <span>Open YouTube Channel</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

@@ -1,9 +1,63 @@
 export type UserStatus = 'unregistered' | 'pending' | 'approved' | 'rejected' | 'suspended';
 export type UserRole = 'member' | 'admin';
 
-export type ProfileCardTheme = 'white' | 'black' | 'red';
-export type ProfileAccentColor = 'red' | 'gold' | 'emerald' | 'cyan' | 'violet';
-export type ProfileAvatarFrame = 'none' | 'accent' | 'gold' | 'glow';
+export type ProfileCardTheme =
+  | 'white'
+  | 'black'
+  | 'red'
+  | 'midnight'
+  | 'emerald'
+  | 'royal'
+  | 'sunset'
+  | 'glass';
+export type ProfileAccentColor =
+  | 'red'
+  | 'gold'
+  | 'emerald'
+  | 'cyan'
+  | 'violet'
+  | 'rose'
+  | 'amber'
+  | 'lime';
+export type ProfileAvatarFrame =
+  | 'none'
+  | 'accent'
+  | 'gold'
+  | 'glow'
+  | 'rainbow'
+  | 'fire'
+  | 'cyber'
+  | 'pixel';
+export type ProfileAvatarShape = 'rounded' | 'circle' | 'hexagon' | 'square';
+export type ProfileFontStyle =
+  | 'outfit'
+  | 'press-start'
+  | 'orbitron'
+  | 'cinzel'
+  | 'bangers'
+  | 'oswald'
+  | 'jetbrains'
+  | 'playfair';
+export type ProfileBannerPreset =
+  | 'none'
+  | 'crimson-forge'
+  | 'nether-portal'
+  | 'emerald-craft'
+  | 'golden-arena'
+  | 'cyber-grid'
+  | 'midnight-aurora'
+  | 'sunset-drift';
+export type ProfileAnimationType =
+  | 'none'
+  | 'aurora'
+  | 'particles'
+  | 'shimmer'
+  | 'matrix'
+  | 'starfield'
+  | 'pulse-border'
+  | 'cyber-scan'
+  | 'confetti';
+export type ProfileNameEffect = 'none' | 'gradient' | 'glow' | 'outline' | 'rainbow';
 
 export interface AppUser {
   id: string;
@@ -23,6 +77,16 @@ export interface AppUser {
   cardTheme: ProfileCardTheme;
   accentColor: ProfileAccentColor;
   avatarFrame: ProfileAvatarFrame;
+  avatarShape?: ProfileAvatarShape;
+  fontStyle?: ProfileFontStyle;
+  customFontName?: string;
+  bannerUrl?: string;
+  bannerPreset?: ProfileBannerPreset;
+  cardAnimation?: ProfileAnimationType;
+  customAnimationUrl?: string;
+  animationOpacity?: number;
+  nameEffect?: ProfileNameEffect;
+  statusMood?: string;
   showHandlePublic: boolean;
   showGamePublic: boolean;
   youtubeChannelId?: string;
@@ -187,6 +251,16 @@ export interface LeaderboardEntry {
   cardTheme?: ProfileCardTheme;
   accentColor?: ProfileAccentColor;
   avatarFrame?: ProfileAvatarFrame;
+  avatarShape?: ProfileAvatarShape;
+  fontStyle?: ProfileFontStyle;
+  customFontName?: string;
+  bannerUrl?: string;
+  bannerPreset?: ProfileBannerPreset;
+  cardAnimation?: ProfileAnimationType;
+  customAnimationUrl?: string;
+  animationOpacity?: number;
+  nameEffect?: ProfileNameEffect;
+  statusMood?: string;
   rankTier?: string;
   photoUrl: string;
   youtubeChannelId?: string;
@@ -266,6 +340,16 @@ export interface PublicRosterMember {
   cardTheme: ProfileCardTheme;
   accentColor: ProfileAccentColor;
   avatarFrame: ProfileAvatarFrame;
+  avatarShape?: ProfileAvatarShape;
+  fontStyle?: ProfileFontStyle;
+  customFontName?: string;
+  bannerUrl?: string;
+  bannerPreset?: ProfileBannerPreset;
+  cardAnimation?: ProfileAnimationType;
+  customAnimationUrl?: string;
+  animationOpacity?: number;
+  nameEffect?: ProfileNameEffect;
+  statusMood?: string;
   youtubeChannelId?: string;
   youtubeChannelTitle?: string;
   youtubeChannelHandle?: string;

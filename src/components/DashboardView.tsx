@@ -4,12 +4,15 @@ import {
   Award,
   CalendarCheck,
   CheckCircle2,
+  Crop,
   Download,
   ExternalLink,
   Eye,
+  Film,
   Flame,
   Gamepad2,
   History,
+  Image as ImageIcon,
   KeyRound,
   Lock,
   MessageSquare,
@@ -20,30 +23,68 @@ import {
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
+  Smile,
   Sparkles,
   Tag,
   Trophy,
+  Type,
   Upload,
   UserCheck,
+  Wand2,
   X,
   Youtube,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { apiRequest, uploadLocalImage } from '../lib/api';
+import { apiRequest } from '../lib/api';
+import {
+  ACCENT_STYLES,
+  ANIMATION_OPTIONS,
+  AVATAR_FRAME_OPTIONS,
+  AVATAR_SHAPE_OPTIONS,
+  BANNER_PRESET_STYLES,
+  FONT_OPTIONS,
+  NAME_EFFECT_OPTIONS,
+  POPULAR_GOOGLE_FONTS,
+  THEME_CARD_STYLES,
+  getNameEffectClass,
+  resolveProfileFontFamily,
+  sanitizeAccentColor,
+  sanitizeAnimationOpacity,
+  sanitizeAvatarFrame,
+  sanitizeAvatarShape,
+  sanitizeBannerPreset,
+  sanitizeCardAnimation,
+  sanitizeCardTheme,
+  sanitizeCustomFontName,
+  sanitizeFontStyle,
+  sanitizeNameEffect,
+  useDynamicGoogleFont,
+} from '../lib/profileStyles';
 import {
   AchievementBadgeEmblem,
   CustomBadgeEmblem,
   EarnedBadgesStrip,
   getBadgeTierCardStyle,
 } from './AchievementBadgeEmblem';
+import { ImageCropModal } from './ImageCropModal';
+import {
+  ProfileAnimationLayer,
+  ProfileBannerStrip,
+  StyledProfileAvatar,
+} from './ProfileAnimationLayer';
 import type {
   AchievementBadge,
   AppPage,
   DashboardResponse,
   LiveStatusResponse,
   ProfileAccentColor,
+  ProfileAnimationType,
   ProfileAvatarFrame,
+  ProfileAvatarShape,
+  ProfileBannerPreset,
   ProfileCardTheme,
+  ProfileFontStyle,
+  ProfileNameEffect,
 } from '../types/app';
 
 interface DashboardViewProps {
@@ -53,124 +94,11 @@ interface DashboardViewProps {
   openCustomizeSignal?: number;
 }
 
-type CustomizeTab = 'identity' | 'gaming' | 'appearance';
+type CustomizeTab = 'identity' | 'banner' | 'animations' | 'gaming';
 
 const GAME_PRESETS = ['Minecraft', 'BGMI', 'Valorant', 'GTA V', 'Free Fire', 'Fortnite'] as const;
 const SQUAD_PRESETS = ['Builder', 'PvP Pro', 'OG Viewer', 'Redstone Pro', 'Night Owl', 'Strategist'] as const;
-
-const ACCENT_STYLES: Record<
-  ProfileAccentColor,
-  {
-    label: string;
-    swatch: string;
-    badgeBg: string;
-    textOnDark: string;
-    textOnLight: string;
-    avatarBg: string;
-    ringBorder: string;
-    glowShadow: string;
-  }
-> = {
-  red: {
-    label: 'Crimson',
-    swatch: 'bg-[#7C1826]',
-    badgeBg: 'bg-[#7C1826]/12 text-[#7C1826] border-[#7C1826]/30',
-    textOnDark: 'text-[#FFB3BD]',
-    textOnLight: 'text-[#7C1826]',
-    avatarBg: 'bg-[#7C1826] text-white',
-    ringBorder: 'ring-2 ring-[#9E1F2E] ring-offset-2 ring-offset-[#FFFDFD]',
-    glowShadow: 'ring-2 ring-[#9E1F2E] shadow-[0_0_20px_rgba(124,24,38,0.45)]',
-  },
-  gold: {
-    label: 'Gold',
-    swatch: 'bg-amber-400',
-    badgeBg: 'bg-amber-100 text-amber-900 border-amber-300',
-    textOnDark: 'text-amber-300',
-    textOnLight: 'text-amber-700',
-    avatarBg: 'bg-amber-500 text-[#2B0B10]',
-    ringBorder: 'ring-2 ring-amber-400 ring-offset-2 ring-offset-[#FFFDFD]',
-    glowShadow: 'ring-2 ring-amber-300 shadow-[0_0_20px_rgba(251,191,36,0.5)]',
-  },
-  emerald: {
-    label: 'Emerald',
-    swatch: 'bg-emerald-500',
-    badgeBg: 'bg-emerald-100 text-emerald-900 border-emerald-300',
-    textOnDark: 'text-emerald-300',
-    textOnLight: 'text-emerald-700',
-    avatarBg: 'bg-emerald-600 text-white',
-    ringBorder: 'ring-2 ring-emerald-500 ring-offset-2 ring-offset-[#FFFDFD]',
-    glowShadow: 'ring-2 ring-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.5)]',
-  },
-  cyan: {
-    label: 'Cyan',
-    swatch: 'bg-cyan-500',
-    badgeBg: 'bg-cyan-100 text-cyan-900 border-cyan-300',
-    textOnDark: 'text-cyan-300',
-    textOnLight: 'text-cyan-700',
-    avatarBg: 'bg-cyan-600 text-white',
-    ringBorder: 'ring-2 ring-cyan-500 ring-offset-2 ring-offset-[#FFFDFD]',
-    glowShadow: 'ring-2 ring-cyan-400 shadow-[0_0_20px_rgba(34,211,238,0.5)]',
-  },
-  violet: {
-    label: 'Violet',
-    swatch: 'bg-violet-500',
-    badgeBg: 'bg-violet-100 text-violet-900 border-violet-300',
-    textOnDark: 'text-violet-300',
-    textOnLight: 'text-violet-700',
-    avatarBg: 'bg-violet-600 text-white',
-    ringBorder: 'ring-2 ring-violet-500 ring-offset-2 ring-offset-[#FFFDFD]',
-    glowShadow: 'ring-2 ring-violet-400 shadow-[0_0_20px_rgba(139,92,246,0.55)]',
-  },
-};
-
-function getAvatarFrameClass(frame: ProfileAvatarFrame, accent: ProfileAccentColor): string {
-  const accentStyle = ACCENT_STYLES[accent];
-  if (frame === 'accent') return accentStyle.ringBorder;
-  if (frame === 'gold') return 'ring-2 ring-amber-400 ring-offset-2 ring-offset-[#FFFDFD]';
-  if (frame === 'glow') return accentStyle.glowShadow;
-  return 'border border-[#7C1826]/20';
-}
-
-const THEME_CARD_STYLES: Record<
-  ProfileCardTheme,
-  {
-    container: string;
-    heading: string;
-    subtext: string;
-    metaText: string;
-    metaStrong: string;
-    secondaryBtn: string;
-    isLight: boolean;
-  }
-> = {
-  white: {
-    container: 'crimson-card text-[#2B0B10]',
-    heading: 'text-[#2B0B10]',
-    subtext: 'text-[#6E1420]/80',
-    metaText: 'text-[#6E1420]/75',
-    metaStrong: 'text-[#2B0B10]',
-    secondaryBtn: 'border-[#7C1826]/25 text-[#6E1420] hover:bg-[#FDF4F4] bg-white',
-    isLight: true,
-  },
-  red: {
-    container: 'crimson-panel border-white/25 text-white',
-    heading: 'text-white',
-    subtext: 'text-[#FFF5F5]/85',
-    metaText: 'text-[#FFB3BD]',
-    metaStrong: 'text-white',
-    secondaryBtn: 'border-white/30 text-white hover:bg-white/15 bg-[#520F18]/50',
-    isLight: false,
-  },
-  black: {
-    container: 'bg-[#18070A] border-[#7C1826]/40 text-white',
-    heading: 'text-white',
-    subtext: 'text-neutral-300',
-    metaText: 'text-neutral-400',
-    metaStrong: 'text-white',
-    secondaryBtn: 'border-white/20 text-white hover:border-[#9E1F2E] bg-[#2B080D]',
-    isLight: false,
-  },
-};
+const MOOD_PRESETS = ['Ready for Stream', 'Grinding XP', 'Building Bases', 'PvP Mode', 'Chill Vibes'] as const;
 
 export function DashboardView({
   liveStatus,
@@ -205,19 +133,58 @@ export function DashboardView({
   const [editName, setEditName] = useState('');
   const [editHandle, setEditHandle] = useState('');
   const [editBio, setEditBio] = useState('');
+  const [editStatusMood, setEditStatusMood] = useState('');
   const [editFavoriteGame, setEditFavoriteGame] = useState('');
   const [editSquadTag, setEditSquadTag] = useState('');
   const [editDiscordTag, setEditDiscordTag] = useState('');
   const [editPhotoUrl, setEditPhotoUrl] = useState('');
-  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [editBannerUrl, setEditBannerUrl] = useState('');
+  const [editBannerPreset, setEditBannerPreset] = useState<ProfileBannerPreset>('none');
   const [editTheme, setEditTheme] = useState<ProfileCardTheme>('white');
   const [editAccent, setEditAccent] = useState<ProfileAccentColor>('red');
   const [editAvatarFrame, setEditAvatarFrame] = useState<ProfileAvatarFrame>('none');
+  const [editAvatarShape, setEditAvatarShape] = useState<ProfileAvatarShape>('rounded');
+  const [editFontStyle, setEditFontStyle] = useState<ProfileFontStyle>('outfit');
+  const [editCustomFontName, setEditCustomFontName] = useState('');
+  const [editCardAnimation, setEditCardAnimation] = useState<ProfileAnimationType>('none');
+  const [editCustomAnimationUrl, setEditCustomAnimationUrl] = useState('');
+  const [editAnimationOpacity, setEditAnimationOpacity] = useState(45);
+  const [editNameEffect, setEditNameEffect] = useState<ProfileNameEffect>('none');
   const [editShowHandlePublic, setEditShowHandlePublic] = useState(true);
   const [editShowGamePublic, setEditShowGamePublic] = useState(true);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [profileSuccess, setProfileSuccess] = useState<string | null>(null);
+  const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const [cropTarget, setCropTarget] = useState<{
+    mode: 'avatar' | 'banner';
+    src: string;
+    revokeOnClose?: boolean;
+  } | null>(null);
+
+  // Dynamically load user's active Google Font and live preview Google Font
+  useDynamicGoogleFont(user?.customFontName || data?.user?.customFontName);
+  useDynamicGoogleFont(customizerOpen ? editCustomFontName : '');
+
+  const closeCropper = () => {
+    setCropTarget((prev) => {
+      if (prev?.revokeOnClose && prev.src.startsWith('blob:')) {
+        URL.revokeObjectURL(prev.src);
+      }
+      return null;
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      setCropTarget((prev) => {
+        if (prev?.revokeOnClose && prev.src.startsWith('blob:')) {
+          URL.revokeObjectURL(prev.src);
+        }
+        return null;
+      });
+    };
+  }, []);
 
   const loadDashboard = () => {
     if (!user) {
@@ -241,17 +208,28 @@ export function DashboardView({
     setEditName(current.fullName);
     setEditHandle(current.gamingHandle || '');
     setEditBio(current.bio || '');
+    setEditStatusMood(current.statusMood || '');
     setEditFavoriteGame(current.favoriteGame || '');
     setEditSquadTag(current.squadTag || '');
     setEditDiscordTag(current.discordTag || '');
     setEditPhotoUrl(current.photoUrl || '');
-    setEditTheme(current.cardTheme || 'white');
-    setEditAccent(current.accentColor || 'red');
-    setEditAvatarFrame(current.avatarFrame || 'none');
+    setEditBannerUrl(current.bannerUrl || '');
+    setEditBannerPreset(sanitizeBannerPreset(current.bannerPreset));
+    setEditTheme(sanitizeCardTheme(current.cardTheme || 'white'));
+    setEditAccent(sanitizeAccentColor(current.accentColor));
+    setEditAvatarFrame(sanitizeAvatarFrame(current.avatarFrame));
+    setEditAvatarShape(sanitizeAvatarShape(current.avatarShape));
+    setEditFontStyle(sanitizeFontStyle(current.fontStyle));
+    setEditCustomFontName(sanitizeCustomFontName(current.customFontName));
+    setEditCardAnimation(sanitizeCardAnimation(current.cardAnimation));
+    setEditCustomAnimationUrl(current.customAnimationUrl || '');
+    setEditAnimationOpacity(sanitizeAnimationOpacity(current.animationOpacity));
+    setEditNameEffect(sanitizeNameEffect(current.nameEffect));
     setEditShowHandlePublic(current.showHandlePublic ?? true);
     setEditShowGamePublic(current.showGamePublic ?? true);
     setCustomizeTab('identity');
     setProfileError(null);
+    setUploadNotice(null);
     setCustomizerOpen(true);
   };
 
@@ -301,16 +279,24 @@ export function DashboardView({
     attendancePercentage: 0,
   };
 
-  const activeTheme = profile.cardTheme || 'white';
-  const activeAccent = profile.accentColor || 'red';
-  const activeFrame = profile.avatarFrame || 'none';
+  const activeTheme = sanitizeCardTheme(profile.cardTheme || 'white');
+  const activeAccent = sanitizeAccentColor(profile.accentColor);
+  const activeFrame = sanitizeAvatarFrame(profile.avatarFrame);
+  const activeAvatarShape = sanitizeAvatarShape(profile.avatarShape);
+  const activeBannerPreset = sanitizeBannerPreset(profile.bannerPreset);
+  const activeAnimation = sanitizeCardAnimation(profile.cardAnimation);
+  const activeNameEffect = sanitizeNameEffect(profile.nameEffect);
+  const activeFont = resolveProfileFontFamily(profile.fontStyle, profile.customFontName);
   const themeStyle = THEME_CARD_STYLES[activeTheme];
   const accentStyle = ACCENT_STYLES[activeAccent];
-  const avatarFrameClass = getAvatarFrameClass(activeFrame, activeAccent);
+  const activeNameEffectClass = getNameEffectClass(activeNameEffect, activeAccent, themeStyle.isLight);
+  const activeHasBanner = Boolean(profile.bannerUrl || activeBannerPreset !== 'none');
 
   const previewThemeStyle = THEME_CARD_STYLES[editTheme];
   const previewAccentStyle = ACCENT_STYLES[editAccent];
-  const previewFrameClass = getAvatarFrameClass(editAvatarFrame, editAccent);
+  const previewFont = resolveProfileFontFamily(editFontStyle, editCustomFontName);
+  const previewNameEffectClass = getNameEffectClass(editNameEffect, editAccent, previewThemeStyle.isLight);
+  const previewHasBanner = Boolean(editBannerUrl.trim() || editBannerPreset !== 'none');
 
   const googlePhotoPreset = firebaseUser?.photoURL || '';
   const liveStream = liveStatus?.liveStream;
@@ -345,20 +331,47 @@ export function DashboardView({
     }
   };
 
-  const handleUploadAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleSelectLocalMedia = (
+    mode: 'avatar' | 'banner',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     setProfileError(null);
-    setUploadingAvatar(true);
-    try {
-      const url = await uploadLocalImage(file);
-      setEditPhotoUrl(url);
-    } catch (err) {
-      setProfileError(err instanceof Error ? err.message : 'Failed to upload image.');
-    } finally {
-      setUploadingAvatar(false);
+    setUploadNotice(null);
+
+    if (!file.type.startsWith('image/')) {
+      setProfileError('Please pick an image file (PNG, JPG, WebP, or GIF).');
+      return;
     }
+    if (file.size > 12 * 1024 * 1024) {
+      setProfileError('Image file is too large (max 12MB).');
+      return;
+    }
+
+    // Preserve animated GIFs directly if within Firestore data URL size limit
+    if (file.type === 'image/gif') {
+      const maxChars = mode === 'avatar' ? 145_000 : 205_000;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        if (result && result.length <= maxChars) {
+          if (mode === 'avatar') setEditPhotoUrl(result);
+          else setEditBannerUrl(result);
+          setUploadNotice('Animated GIF loaded with motion preserved. Click Crop Current if you prefer a static crop.');
+        } else {
+          const blobUrl = URL.createObjectURL(file);
+          setUploadNotice('Large GIF detected — crop below to optimize, or paste a Giphy/Tenor HTTPS GIF URL to keep full animation.');
+          setCropTarget({ mode, src: blobUrl, revokeOnClose: true });
+        }
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+
+    const blobUrl = URL.createObjectURL(file);
+    setCropTarget({ mode, src: blobUrl, revokeOnClose: true });
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -372,12 +385,22 @@ export function DashboardView({
         photoUrl: editPhotoUrl.trim(),
         gamingHandle: editHandle.trim(),
         bio: editBio.trim(),
+        statusMood: editStatusMood.trim(),
         favoriteGame: editFavoriteGame.trim(),
         squadTag: editSquadTag.trim(),
         discordTag: editDiscordTag.trim(),
         cardTheme: editTheme,
         accentColor: editAccent,
         avatarFrame: editAvatarFrame,
+        avatarShape: editAvatarShape,
+        fontStyle: editFontStyle,
+        customFontName: sanitizeCustomFontName(editCustomFontName),
+        bannerUrl: editBannerUrl.trim(),
+        bannerPreset: editBannerPreset,
+        cardAnimation: editCardAnimation,
+        customAnimationUrl: editCustomAnimationUrl.trim(),
+        animationOpacity: sanitizeAnimationOpacity(editAnimationOpacity),
+        nameEffect: editNameEffect,
         showHandlePublic: editShowHandlePublic,
         showGamePublic: editShowGamePublic,
       });
@@ -394,17 +417,28 @@ export function DashboardView({
   const handleResetCustomizer = () => {
     setEditName(firebaseUser?.displayName || profile.fullName);
     setEditPhotoUrl(googlePhotoPreset || '');
+    setEditBannerUrl('');
+    setEditBannerPreset('none');
     setEditHandle('');
     setEditBio('');
+    setEditStatusMood('');
     setEditFavoriteGame('');
     setEditSquadTag('');
     setEditDiscordTag('');
     setEditTheme('white');
     setEditAccent('red');
     setEditAvatarFrame('none');
+    setEditAvatarShape('rounded');
+    setEditFontStyle('outfit');
+    setEditCustomFontName('');
+    setEditCardAnimation('none');
+    setEditCustomAnimationUrl('');
+    setEditAnimationOpacity(45);
+    setEditNameEffect('none');
     setEditShowHandlePublic(true);
     setEditShowGamePublic(true);
     setProfileError(null);
+    setUploadNotice(null);
   };
 
   const rankTier = data?.rankTier || {
@@ -423,19 +457,23 @@ export function DashboardView({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const bgColor = activeTheme === 'white' ? '#FFFDFD' : activeTheme === 'red' ? '#6E1420' : '#18070A';
-    const textColor = activeTheme === 'white' ? '#2B0B10' : '#FFFFFF';
-    const subColor = activeTheme === 'white' ? '#6E1420' : '#FFB3BD';
-    const accentHex =
-      activeAccent === 'gold'
-        ? '#FBBF24'
-        : activeAccent === 'emerald'
-        ? '#10B981'
-        : activeAccent === 'cyan'
-        ? '#22D3EE'
-        : activeAccent === 'violet'
-        ? '#A78BFA'
-        : '#9E1F2E';
+    const bgColor =
+      themeStyle.isLight
+        ? '#FFFDFD'
+        : activeTheme === 'red'
+        ? '#6E1420'
+        : activeTheme === 'midnight'
+        ? '#0B132B'
+        : activeTheme === 'emerald'
+        ? '#06291E'
+        : activeTheme === 'royal'
+        ? '#1B0B36'
+        : activeTheme === 'sunset'
+        ? '#581520'
+        : '#18070A';
+    const textColor = themeStyle.isLight ? '#2B0B10' : '#FFFFFF';
+    const subColor = themeStyle.isLight ? '#6E1420' : '#FFB3BD';
+    const accentHex = accentStyle.hex;
 
     ctx.fillStyle = bgColor;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -650,203 +688,237 @@ export function DashboardView({
 
       {/* Profile Header Card */}
       <div
-        className={`rounded-[28px] border p-6 sm:p-8 flex flex-col xl:flex-row xl:items-start justify-between gap-6 transition-colors ${themeStyle.container}`}
+        className={`relative overflow-hidden rounded-[28px] border transition-colors ${themeStyle.container}`}
       >
-        <div className="flex flex-col sm:flex-row sm:items-start gap-5 min-w-0 flex-1">
-          {profile.photoUrl ? (
-            <img
-              src={profile.photoUrl}
-              alt={profile.fullName}
-              referrerPolicy="no-referrer"
-              className={`w-20 h-20 rounded-xl object-cover shrink-0 ${avatarFrameClass}`}
-            />
-          ) : (
-            <div
-              className={`w-20 h-20 rounded-xl font-display text-2xl font-bold flex items-center justify-center shrink-0 ${accentStyle.avatarBg} ${avatarFrameClass}`}
-            >
-              {profile.fullName.charAt(0).toUpperCase()}
-            </div>
-          )}
+        <ProfileAnimationLayer
+          animation={activeAnimation}
+          customAnimationUrl={profile.customAnimationUrl}
+          animationOpacity={profile.animationOpacity}
+          accentColor={activeAccent}
+        />
 
-          <div className="space-y-2 min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className={`font-display text-2xl sm:text-3xl font-extrabold uppercase break-words ${themeStyle.heading}`}>
-                {profile.fullName}
-              </h1>
-              <span
-                className={`text-xs font-bold uppercase px-2.5 py-0.5 rounded-lg ${
-                  !themeStyle.isLight
-                    ? 'bg-white/15 text-white'
-                    : profile.youtubeChannelId
-                    ? 'bg-red-100 text-red-800'
-                    : 'bg-amber-100 text-amber-800'
-                }`}
-              >
-                {profile.youtubeChannelId ? 'YouTube Connected' : 'Google Account'}
-              </span>
-              {profile.squadTag && (
+        {activeHasBanner && (
+          <ProfileBannerStrip
+            bannerUrl={profile.bannerUrl}
+            bannerPreset={activeBannerPreset}
+            heightClass="h-32 sm:h-40"
+            overlayText={profile.statusMood || undefined}
+          />
+        )}
+
+        <div className="relative z-10 p-6 sm:p-8 flex flex-col xl:flex-row xl:items-start justify-between gap-6">
+          <div className="flex flex-col sm:flex-row sm:items-start gap-5 min-w-0 flex-1">
+            <div className={activeHasBanner ? '-mt-14 sm:-mt-16 drop-shadow-xl' : ''}>
+              <StyledProfileAvatar
+                photoUrl={profile.photoUrl}
+                name={profile.fullName}
+                accentColor={activeAccent}
+                avatarFrame={activeFrame}
+                avatarShape={activeAvatarShape}
+                sizeClass="w-20 h-20 sm:w-24 sm:h-24"
+                textSizeClass="text-2xl sm:text-3xl"
+              />
+            </div>
+
+            <div className="space-y-2 min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1
+                  style={{ fontFamily: activeFont.fontFamily }}
+                  className={`text-2xl sm:text-3xl font-extrabold uppercase break-words ${activeFont.scaleClass} ${
+                    activeNameEffect === 'gradient' || activeNameEffect === 'rainbow'
+                      ? activeNameEffectClass
+                      : `${themeStyle.heading} ${activeNameEffectClass}`
+                  }`}
+                >
+                  {profile.fullName}
+                </h1>
                 <span
-                  className={`inline-flex items-center gap-1 text-[11px] font-bold uppercase px-2.5 py-0.5 rounded-lg border ${
+                  className={`text-xs font-bold uppercase px-2.5 py-0.5 rounded-lg ${
                     !themeStyle.isLight
-                      ? 'bg-black/25 text-white border-white/25'
-                      : accentStyle.badgeBg
+                      ? 'bg-white/15 text-white'
+                      : profile.youtubeChannelId
+                      ? 'bg-red-100 text-red-800'
+                      : 'bg-amber-100 text-amber-800'
                   }`}
                 >
-                  <Tag className="w-3 h-3" />
-                  <span>{profile.squadTag}</span>
+                  {profile.youtubeChannelId ? 'YouTube Connected' : 'Google Account'}
                 </span>
-              )}
-            </div>
+                {profile.squadTag && (
+                  <span
+                    className={`inline-flex items-center gap-1 text-[11px] font-bold uppercase px-2.5 py-0.5 rounded-lg border ${
+                      !themeStyle.isLight
+                        ? 'bg-black/25 text-white border-white/25'
+                        : accentStyle.badgeBg
+                    }`}
+                  >
+                    <Tag className="w-3 h-3" />
+                    <span>{profile.squadTag}</span>
+                  </span>
+                )}
+                {profile.statusMood && !activeHasBanner && (
+                  <span
+                    className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-lg ${
+                      !themeStyle.isLight
+                        ? 'bg-white/12 text-white/90'
+                        : 'bg-[#FDF4F4] text-[#6E1420] border border-[#7C1826]/15'
+                    }`}
+                  >
+                    <Smile className="w-3 h-3" />
+                    <span>{profile.statusMood}</span>
+                  </span>
+                )}
+              </div>
 
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-              {profile.gamingHandle && (
-                <span
-                  className={`inline-flex items-center gap-1.5 font-mono font-bold ${
-                    themeStyle.isLight ? accentStyle.textOnLight : accentStyle.textOnDark
-                  }`}
-                >
-                  <Gamepad2 className="w-3.5 h-3.5" />
-                  <span>{profile.gamingHandle}</span>
-                </span>
-              )}
-              {profile.favoriteGame && (
-                <span
-                  className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-md ${
-                    themeStyle.isLight
-                      ? 'bg-[#FDF4F4] text-[#6E1420] border border-[#7C1826]/15'
-                      : 'bg-white/15 text-white'
-                  }`}
-                >
-                  <span>Main: {profile.favoriteGame}</span>
-                </span>
-              )}
-              {profile.discordTag && (
-                <span className={`inline-flex items-center gap-1 text-xs font-mono ${themeStyle.subtext}`}>
-                  <MessageSquare className="w-3 h-3" />
-                  <span>{profile.discordTag}</span>
-                </span>
-              )}
-              <span className={themeStyle.subtext}>{profile.email}</span>
-              {(profile.rollNumber || profile.registerNumber) && (
-                <span className={`font-mono text-xs tabular-nums ${themeStyle.metaText}`}>
-                  {profile.rollNumber ? `Roll No: ${profile.rollNumber}` : ''}
-                  {profile.rollNumber && profile.registerNumber ? ' · ' : ''}
-                  {profile.registerNumber ? `Register No: ${profile.registerNumber}` : ''}
-                </span>
-              )}
-            </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                {profile.gamingHandle && (
+                  <span
+                    className={`inline-flex items-center gap-1.5 font-mono font-bold ${
+                      themeStyle.isLight ? accentStyle.textOnLight : accentStyle.textOnDark
+                    }`}
+                  >
+                    <Gamepad2 className="w-3.5 h-3.5" />
+                    <span>{profile.gamingHandle}</span>
+                  </span>
+                )}
+                {profile.favoriteGame && (
+                  <span
+                    className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-md ${
+                      themeStyle.isLight
+                        ? 'bg-[#FDF4F4] text-[#6E1420] border border-[#7C1826]/15'
+                        : 'bg-white/15 text-white'
+                    }`}
+                  >
+                    <span>Main: {profile.favoriteGame}</span>
+                  </span>
+                )}
+                {profile.discordTag && (
+                  <span className={`inline-flex items-center gap-1 text-xs font-mono ${themeStyle.subtext}`}>
+                    <MessageSquare className="w-3 h-3" />
+                    <span>{profile.discordTag}</span>
+                  </span>
+                )}
+                <span className={themeStyle.subtext}>{profile.email}</span>
+                {(profile.rollNumber || profile.registerNumber) && (
+                  <span className={`font-mono text-xs tabular-nums ${themeStyle.metaText}`}>
+                    {profile.rollNumber ? `Roll No: ${profile.rollNumber}` : ''}
+                    {profile.rollNumber && profile.registerNumber ? ' · ' : ''}
+                    {profile.registerNumber ? `Register No: ${profile.registerNumber}` : ''}
+                  </span>
+                )}
+              </div>
 
-            {profile.bio && (
-              <p className={`text-xs max-w-xl leading-relaxed ${themeStyle.subtext}`}>{profile.bio}</p>
-            )}
+              {profile.bio && (
+                <p className={`text-xs max-w-xl leading-relaxed ${themeStyle.subtext}`}>{profile.bio}</p>
+              )}
 
-            <div className={`flex flex-wrap items-center gap-3 text-xs pt-0.5 ${themeStyle.metaText}`}>
-              {profile.youtubeChannelId ? (
-                <>
+              <div className={`flex flex-wrap items-center gap-3 text-xs pt-0.5 ${themeStyle.metaText}`}>
+                {profile.youtubeChannelId ? (
+                  <>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Youtube className="w-3.5 h-3.5 text-red-500" />
+                      <strong className={themeStyle.metaStrong}>
+                        {profile.youtubeChannelTitle || profile.fullName}
+                      </strong>
+                      {profile.youtubeChannelHandle && (
+                        <span className="font-mono opacity-85">{profile.youtubeChannelHandle}</span>
+                      )}
+                    </span>
+                    {typeof profile.youtubeSubscriberCount === 'number' && profile.youtubeSubscriberCount > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums">
+                          {profile.youtubeSubscriberCount.toLocaleString()} subscribers
+                        </span>
+                      </>
+                    )}
+                    {profile.youtubeChannelUrl && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <a
+                          href={profile.youtubeChannelUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={`inline-flex items-center gap-1 font-bold hover:underline ${
+                            themeStyle.isLight ? 'text-[#7C1826]' : 'text-[#FFB3BD]'
+                          }`}
+                        >
+                          <span>View Channel</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </>
+                    )}
+                  </>
+                ) : (
                   <span className="inline-flex items-center gap-1.5">
                     <Youtube className="w-3.5 h-3.5 text-red-500" />
-                    <strong className={themeStyle.metaStrong}>
-                      {profile.youtubeChannelTitle || profile.fullName}
-                    </strong>
-                    {profile.youtubeChannelHandle && (
-                      <span className="font-mono opacity-85">{profile.youtubeChannelHandle}</span>
-                    )}
+                    <span>No YouTube channel linked yet</span>
                   </span>
-                  {typeof profile.youtubeSubscriberCount === 'number' && profile.youtubeSubscriberCount > 0 && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums">
-                        {profile.youtubeSubscriberCount.toLocaleString()} subscribers
-                      </span>
-                    </>
-                  )}
-                  {profile.youtubeChannelUrl && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <a
-                        href={profile.youtubeChannelUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={`inline-flex items-center gap-1 font-bold hover:underline ${
-                          themeStyle.isLight ? 'text-[#7C1826]' : 'text-[#FFB3BD]'
-                        }`}
-                      >
-                        <span>View Channel</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    </>
-                  )}
-                </>
-              ) : (
-                <span className="inline-flex items-center gap-1.5">
-                  <Youtube className="w-3.5 h-3.5 text-red-500" />
-                  <span>No YouTube channel linked yet</span>
-                </span>
+                )}
+              </div>
+
+              {(achievements.some((a) => a.unlocked) || (data?.customBadges?.length || 0) > 0) && (
+                <EarnedBadgesStrip badges={achievements} customBadges={data?.customBadges || []} />
               )}
             </div>
-
-            {(achievements.some((a) => a.unlocked) || (data?.customBadges?.length || 0) > 0) && (
-              <EarnedBadgesStrip badges={achievements} customBadges={data?.customBadges || []} />
-            )}
           </div>
-        </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center xl:justify-end gap-2.5 xl:max-w-[480px] shrink-0">
-          <button
-            type="button"
-            disabled={authBusy}
-            onClick={() => void handleRefreshOrFocusYouTube()}
-            className={`btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-bold uppercase tracking-wider cursor-pointer transition-colors disabled:opacity-60 ${themeStyle.secondaryBtn}`}
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${authBusy ? 'animate-spin' : ''}`} />
-            <span>{profile.youtubeChannelId ? 'Sync from YouTube' : 'Link YouTube'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={openCustomizer}
-            className={`btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-bold uppercase tracking-wider cursor-pointer transition-colors ${themeStyle.secondaryBtn}`}
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            <span>Customize Profile</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('live')}
-            className={`btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider cursor-pointer ${
-              !themeStyle.isLight
-                ? 'bg-white text-[#6E1420] hover:bg-[#FFF5F5]'
-                : 'bg-[#7C1826] text-white hover:bg-[#6E1420]'
-            }`}
-          >
-            <Radio className="w-3.5 h-3.5" />
-            <span>Live Attendance</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('history')}
-            className={`btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-bold uppercase tracking-wider cursor-pointer ${themeStyle.secondaryBtn}`}
-          >
-            <History className="w-3.5 h-3.5" />
-            <span>Full History</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleDownloadMemberCard}
-            className={`btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-bold uppercase tracking-wider cursor-pointer ${themeStyle.secondaryBtn}`}
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Member Pass</span>
-          </button>
-          {profile.role === 'admin' && (
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center xl:justify-end gap-2.5 xl:max-w-[480px] shrink-0">
             <button
               type="button"
-              onClick={() => onNavigate('admin')}
-              className="btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#520F18] text-white border border-white/20 text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] cursor-pointer"
+              disabled={authBusy}
+              onClick={() => void handleRefreshOrFocusYouTube()}
+              className={`btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-bold uppercase tracking-wider cursor-pointer transition-colors disabled:opacity-60 ${themeStyle.secondaryBtn}`}
             >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Admin Panel</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${authBusy ? 'animate-spin' : ''}`} />
+              <span>{profile.youtubeChannelId ? 'Sync from YouTube' : 'Link YouTube'}</span>
             </button>
-          )}
+            <button
+              type="button"
+              onClick={openCustomizer}
+              className={`btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-bold uppercase tracking-wider cursor-pointer transition-colors ${themeStyle.secondaryBtn}`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Customize Profile</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('live')}
+              className={`btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider cursor-pointer ${
+                !themeStyle.isLight
+                  ? 'bg-white text-[#6E1420] hover:bg-[#FFF5F5]'
+                  : 'bg-[#7C1826] text-white hover:bg-[#6E1420]'
+              }`}
+            >
+              <Radio className="w-3.5 h-3.5" />
+              <span>Live Attendance</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('history')}
+              className={`btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-bold uppercase tracking-wider cursor-pointer ${themeStyle.secondaryBtn}`}
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>Full History</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadMemberCard}
+              className={`btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-bold uppercase tracking-wider cursor-pointer ${themeStyle.secondaryBtn}`}
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Member Pass</span>
+            </button>
+            {profile.role === 'admin' && (
+              <button
+                type="button"
+                onClick={() => onNavigate('admin')}
+                className="btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#520F18] text-white border border-white/20 text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Admin Panel</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -983,9 +1055,9 @@ export function DashboardView({
           role="dialog"
           aria-modal="true"
           aria-labelledby="customize-profile-title"
-          className="fixed inset-0 z-50 bg-[#2B0B10]/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-[#2B0B10]/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
         >
-          <div className="bg-[#FFFDFD] text-[#2B0B10] rounded-3xl border border-[#7C1826]/25 max-w-2xl w-full shadow-2xl overflow-hidden my-auto">
+          <div className="bg-[#FFFDFD] text-[#2B0B10] rounded-3xl border border-[#7C1826]/25 max-w-3xl w-full shadow-2xl overflow-hidden my-auto">
             <div className="px-6 py-4 crimson-bar text-white flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <Sparkles className="w-4 h-4 text-[#FFB3BD]" />
@@ -1003,87 +1075,139 @@ export function DashboardView({
               </button>
             </div>
 
-            <form onSubmit={handleSaveProfile} className="p-6 space-y-5 max-h-[84vh] overflow-y-auto">
+            <form onSubmit={handleSaveProfile} className="p-6 space-y-5 max-h-[85vh] overflow-y-auto">
               {/* Live Member Card Preview */}
               <div className="space-y-2">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#6E1420]/75">
-                  Live Profile Card Preview
-                </p>
-                <div className={`rounded-2xl border p-4 flex items-center gap-4 ${previewThemeStyle.container}`}>
-                  {editPhotoUrl.trim() ? (
-                    <img
-                      src={editPhotoUrl.trim()}
-                      alt={editName || profile.fullName}
-                      referrerPolicy="no-referrer"
-                      className={`w-14 h-14 rounded-xl object-cover shrink-0 ${previewFrameClass}`}
+                <div className="flex items-center justify-between">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#6E1420]/75">
+                    Live Profile Card Preview
+                  </p>
+                  <span className="text-[11px] font-mono text-[#6E1420]/70">
+                    {editCustomFontName.trim()
+                      ? `Font: ${sanitizeCustomFontName(editCustomFontName)}`
+                      : `Font: ${FONT_OPTIONS[editFontStyle].label}`}
+                  </span>
+                </div>
+                <div className={`relative overflow-hidden rounded-2xl border ${previewThemeStyle.container}`}>
+                  <ProfileAnimationLayer
+                    animation={editCardAnimation}
+                    customAnimationUrl={editCustomAnimationUrl}
+                    animationOpacity={editAnimationOpacity}
+                    accentColor={editAccent}
+                  />
+                  {previewHasBanner && (
+                    <ProfileBannerStrip
+                      bannerUrl={editBannerUrl.trim()}
+                      bannerPreset={editBannerPreset}
+                      heightClass="h-24 sm:h-28"
+                      overlayText={editStatusMood.trim() || undefined}
                     />
-                  ) : (
-                    <div
-                      className={`w-14 h-14 rounded-xl font-display text-xl font-bold flex items-center justify-center shrink-0 ${previewAccentStyle.avatarBg} ${previewFrameClass}`}
-                    >
-                      {(editName.trim() || profile.fullName).charAt(0).toUpperCase()}
-                    </div>
                   )}
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className={`font-display text-xl font-bold uppercase truncate ${previewThemeStyle.heading}`}>
-                        {editName.trim() || profile.fullName}
-                      </p>
-                      {editSquadTag.trim() && (
-                        <span
-                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-md border ${
-                            !previewThemeStyle.isLight
-                              ? 'bg-black/25 text-white border-white/25'
-                              : previewAccentStyle.badgeBg
+                  <div className="relative z-10 p-4 flex items-center gap-4">
+                    <div className={previewHasBanner ? '-mt-10 drop-shadow-lg' : ''}>
+                      <StyledProfileAvatar
+                        photoUrl={editPhotoUrl.trim()}
+                        name={editName.trim() || profile.fullName}
+                        accentColor={editAccent}
+                        avatarFrame={editAvatarFrame}
+                        avatarShape={editAvatarShape}
+                        sizeClass="w-16 h-16"
+                        textSizeClass="text-xl"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p
+                          style={{ fontFamily: previewFont.fontFamily }}
+                          className={`text-xl font-bold uppercase truncate ${previewFont.scaleClass} ${
+                            editNameEffect === 'gradient' || editNameEffect === 'rainbow'
+                              ? previewNameEffectClass
+                              : `${previewThemeStyle.heading} ${previewNameEffectClass}`
                           }`}
                         >
-                          {editSquadTag.trim()}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span
-                        className={`font-mono truncate ${
-                          previewThemeStyle.isLight
-                            ? previewAccentStyle.textOnLight
-                            : previewAccentStyle.textOnDark
-                        }`}
-                      >
-                        {editHandle.trim() || '@yourgaminghandle'}
-                      </span>
-                      {editFavoriteGame.trim() && (
+                          {editName.trim() || profile.fullName}
+                        </p>
+                        {editSquadTag.trim() && (
+                          <span
+                            className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-md border ${
+                              !previewThemeStyle.isLight
+                                ? 'bg-black/25 text-white border-white/25'
+                                : previewAccentStyle.badgeBg
+                            }`}
+                          >
+                            {editSquadTag.trim()}
+                          </span>
+                        )}
+                        {editStatusMood.trim() && !previewHasBanner && (
+                          <span
+                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
+                              !previewThemeStyle.isLight
+                                ? 'bg-white/15 text-white/90'
+                                : 'bg-[#FDF4F4] text-[#6E1420]'
+                            }`}
+                          >
+                            {editStatusMood.trim()}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
                         <span
-                          className={`text-[11px] font-semibold px-1.5 py-0.5 rounded ${
+                          className={`font-mono truncate ${
                             previewThemeStyle.isLight
-                              ? 'bg-[#FDF4F4] text-[#6E1420]'
-                              : 'bg-white/15 text-white'
+                              ? previewAccentStyle.textOnLight
+                              : previewAccentStyle.textOnDark
                           }`}
                         >
-                          {editFavoriteGame.trim()}
+                          {editHandle.trim() || '@yourgaminghandle'}
                         </span>
-                      )}
+                        {editFavoriteGame.trim() && (
+                          <span
+                            className={`text-[11px] font-semibold px-1.5 py-0.5 rounded ${
+                              previewThemeStyle.isLight
+                                ? 'bg-[#FDF4F4] text-[#6E1420]'
+                                : 'bg-white/15 text-white'
+                            }`}
+                          >
+                            {editFavoriteGame.trim()}
+                          </span>
+                        )}
+                      </div>
+                      <p className={`text-xs truncate ${previewThemeStyle.subtext}`}>
+                        {editBio.trim() || 'Add a short community bio for your SodaCraftTamil card.'}
+                      </p>
                     </div>
-                    <p className={`text-xs truncate ${previewThemeStyle.subtext}`}>
-                      {editBio.trim() || 'Add a short community bio for your SodaCraftTamil card.'}
-                    </p>
                   </div>
                 </div>
               </div>
 
-              {/* Modal Section Tabs */}
-              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#FDF4F4] border border-[#7C1826]/15">
+              {uploadNotice && (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 flex items-center justify-between gap-2">
+                  <span>{uploadNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setUploadNotice(null)}
+                    className="font-bold underline cursor-pointer shrink-0"
+                  >
+                    OK
+                  </button>
+                </div>
+              )}
+
+              {/* 4 Modal Section Tabs */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-[#FDF4F4] border border-[#7C1826]/15">
                 {(
                   [
                     { id: 'identity', label: 'Identity & Avatar' },
-                    { id: 'gaming', label: 'Gaming & Squad' },
-                    { id: 'appearance', label: 'Style & Privacy' },
+                    { id: 'banner', label: 'Banner & Fonts' },
+                    { id: 'animations', label: 'FX & Theme' },
+                    { id: 'gaming', label: 'Gaming & Privacy' },
                   ] as const
                 ).map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => setCustomizeTab(item.id)}
-                    className={`py-2 px-3 rounded-lg text-xs font-bold uppercase tracking-wide cursor-pointer transition-colors ${
+                    className={`py-2 px-2.5 rounded-lg text-xs font-bold uppercase tracking-wide cursor-pointer transition-colors ${
                       customizeTab === item.id
                         ? 'bg-[#7C1826] text-white'
                         : 'text-[#6E1420] hover:bg-white'
@@ -1096,7 +1220,7 @@ export function DashboardView({
 
               {/* TAB 1: IDENTITY & AVATAR */}
               {customizeTab === 'identity' && (
-                <div className="space-y-4">
+                <div className="space-y-5">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label htmlFor="custom-display-name" className="block text-xs font-bold uppercase text-[#6E1420] mb-1.5">
@@ -1131,6 +1255,42 @@ export function DashboardView({
                     </div>
                   </div>
 
+                  {/* Status Mood / Tagline */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label htmlFor="custom-status-mood" className="flex items-center gap-1.5 text-xs font-bold uppercase text-[#6E1420]">
+                        <Smile className="w-3.5 h-3.5 text-[#7C1826]" />
+                        <span>Status Mood / Tagline</span>
+                      </label>
+                      <span className="text-[11px] font-mono text-[#6E1420]/70">{editStatusMood.length}/48</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {MOOD_PRESETS.map((mood) => (
+                        <button
+                          key={mood}
+                          type="button"
+                          onClick={() => setEditStatusMood(editStatusMood === mood ? '' : mood)}
+                          className={`px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                            editStatusMood === mood
+                              ? 'bg-[#7C1826] text-white border-[#7C1826]'
+                              : 'bg-[#FDF4F4] text-[#6E1420] border-[#7C1826]/20 hover:border-[#7C1826]/50'
+                          }`}
+                        >
+                          {mood}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      id="custom-status-mood"
+                      type="text"
+                      maxLength={48}
+                      value={editStatusMood}
+                      onChange={(e) => setEditStatusMood(e.target.value)}
+                      placeholder="Short status shown on your banner or profile (e.g. Ready for tonight's live!)"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#7C1826]/20 text-sm text-[#2B0B10] placeholder:text-[#6E1420]/45 focus:outline-none focus:border-[#7C1826]"
+                    />
+                  </div>
+
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label htmlFor="custom-bio" className="block text-xs font-bold uppercase text-[#6E1420]">
@@ -1149,22 +1309,32 @@ export function DashboardView({
                     />
                   </div>
 
-                  <div className="space-y-2.5">
+                  {/* Avatar Upload + Crop + Shape + Frame */}
+                  <div className="space-y-3 rounded-2xl bg-[#FDF4F4]/60 border border-[#7C1826]/15 p-4">
                     <label htmlFor="custom-avatar-url" className="block text-xs font-bold uppercase text-[#6E1420]">
-                      Profile Avatar
+                      Profile Avatar (Upload with Interactive Crop or GIF URL)
                     </label>
                     <div className="flex flex-wrap items-center gap-2">
                       <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#7C1826] bg-[#7C1826] text-white text-xs font-bold cursor-pointer hover:bg-[#6E1420] transition-colors">
                         <Upload className="w-3.5 h-3.5" />
-                        <span>{uploadingAvatar ? 'Uploading...' : 'Upload Local Image'}</span>
+                        <span>Upload &amp; Crop Photo</span>
                         <input
                           type="file"
                           accept="image/png,image/jpeg,image/webp,image/gif"
-                          disabled={uploadingAvatar}
-                          onChange={(e) => void handleUploadAvatarFile(e)}
+                          onChange={(e) => handleSelectLocalMedia('avatar', e)}
                           className="hidden"
                         />
                       </label>
+                      {editPhotoUrl.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => setCropTarget({ mode: 'avatar', src: editPhotoUrl.trim() })}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#7C1826]/30 bg-white text-[#6E1420] text-xs font-bold hover:bg-[#FDE4E6] cursor-pointer"
+                        >
+                          <Crop className="w-3.5 h-3.5" />
+                          <span>Crop Current</span>
+                        </button>
+                      )}
                       {profile.youtubeChannelAvatar && (
                         <button
                           type="button"
@@ -1172,7 +1342,7 @@ export function DashboardView({
                           className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
                             editPhotoUrl === profile.youtubeChannelAvatar
                               ? 'bg-[#7C1826] text-white border-[#7C1826]'
-                              : 'bg-[#FDF4F4] text-[#6E1420] border-[#7C1826]/20 hover:border-[#7C1826]'
+                              : 'bg-white text-[#6E1420] border-[#7C1826]/20 hover:border-[#7C1826]'
                           }`}
                         >
                           YouTube Photo
@@ -1185,7 +1355,7 @@ export function DashboardView({
                           className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
                             editPhotoUrl === googlePhotoPreset
                               ? 'bg-[#7C1826] text-white border-[#7C1826]'
-                              : 'bg-[#FDF4F4] text-[#6E1420] border-[#7C1826]/20 hover:border-[#7C1826]'
+                              : 'bg-white text-[#6E1420] border-[#7C1826]/20 hover:border-[#7C1826]'
                           }`}
                         >
                           Google Photo
@@ -1197,7 +1367,7 @@ export function DashboardView({
                         className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
                           editPhotoUrl === ''
                             ? 'bg-[#7C1826] text-white border-[#7C1826]'
-                            : 'bg-[#FDF4F4] text-[#6E1420] border-[#7C1826]/20 hover:border-[#7C1826]'
+                            : 'bg-white text-[#6E1420] border-[#7C1826]/20 hover:border-[#7C1826]'
                         }`}
                       >
                         Initials Badge
@@ -1207,25 +1377,421 @@ export function DashboardView({
                       id="custom-avatar-url"
                       type="text"
                       maxLength={1024}
-                      value={editPhotoUrl}
+                      value={editPhotoUrl.startsWith('data:image/') ? '' : editPhotoUrl}
                       onChange={(e) => setEditPhotoUrl(e.target.value)}
-                      placeholder="Upload an image above or paste an HTTPS URL (leave blank for initials)"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#7C1826]/20 font-mono text-xs text-[#2B0B10] placeholder:text-[#6E1420]/45 focus:outline-none focus:border-[#7C1826]"
+                      placeholder={
+                        editPhotoUrl.startsWith('data:image/')
+                          ? 'Cropped local image ready (paste an HTTPS URL here to replace)'
+                          : 'Paste an HTTPS image/GIF URL or upload & crop above'
+                      }
+                      className="w-full px-3.5 py-2 rounded-xl bg-white border border-[#7C1826]/20 font-mono text-xs text-[#2B0B10] placeholder:text-[#6E1420]/45 focus:outline-none focus:border-[#7C1826]"
                     />
-                    <div className="rounded-xl bg-[#FDF4F4] border border-[#7C1826]/15 px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-mono font-semibold text-[#2B0B10] tabular-nums">
-                        Roll No: {profile.rollNumber || 'Auto'} · Register No: {profile.registerNumber || 'Auto'}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                      <div className="space-y-1.5">
+                        <span className="block text-[11px] font-bold uppercase text-[#6E1420]">
+                          Avatar Shape
+                        </span>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {AVATAR_SHAPE_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setEditAvatarShape(opt.id)}
+                              className={`py-1.5 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                                editAvatarShape === opt.id
+                                  ? 'bg-[#7C1826] text-white border-[#7C1826]'
+                                  : 'bg-white text-[#6E1420] border-[#7C1826]/20 hover:border-[#7C1826]/50'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <span className="block text-[11px] font-bold uppercase text-[#6E1420]">
+                          Avatar Frame Style
+                        </span>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {AVATAR_FRAME_OPTIONS.map((frameOpt) => (
+                            <button
+                              key={frameOpt.id}
+                              type="button"
+                              onClick={() => setEditAvatarFrame(frameOpt.id)}
+                              className={`py-1.5 px-2 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                                editAvatarFrame === frameOpt.id
+                                  ? 'bg-[#7C1826] text-white border-[#7C1826]'
+                                  : 'bg-white text-[#6E1420] border-[#7C1826]/20 hover:border-[#7C1826]/50'
+                              }`}
+                            >
+                              {frameOpt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl bg-[#FDF4F4] border border-[#7C1826]/15 px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono font-semibold text-[#2B0B10] tabular-nums">
+                      Roll No: {profile.rollNumber || 'Auto'} · Register No: {profile.registerNumber || 'Auto'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6E1420]/75">
+                      <Lock className="w-3 h-3" />
+                      <span>Admin-managed only</span>
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: BANNER & FONTS */}
+              {customizeTab === 'banner' && (
+                <div className="space-y-5">
+                  {/* Profile Banner Section */}
+                  <div className="space-y-3 rounded-2xl bg-[#FDF4F4]/60 border border-[#7C1826]/15 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 text-xs font-bold uppercase text-[#6E1420]">
+                        <ImageIcon className="w-3.5 h-3.5 text-[#7C1826]" />
+                        <span>Profile Banner (16:5 Widescreen)</span>
                       </span>
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6E1420]/75">
-                        <Lock className="w-3 h-3" />
-                        <span>Admin-managed only</span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#7C1826] text-white text-xs font-bold cursor-pointer hover:bg-[#6E1420]">
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>Upload &amp; Crop Banner</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif"
+                            onChange={(e) => handleSelectLocalMedia('banner', e)}
+                            className="hidden"
+                          />
+                        </label>
+                        {editBannerUrl.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => setCropTarget({ mode: 'banner', src: editBannerUrl.trim() })}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#7C1826]/30 bg-white text-[#6E1420] text-xs font-bold hover:bg-[#FDE4E6] cursor-pointer"
+                          >
+                            <Crop className="w-3.5 h-3.5" />
+                            <span>Crop Current</span>
+                          </button>
+                        )}
+                        {(editBannerUrl.trim() || editBannerPreset !== 'none') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditBannerUrl('');
+                              setEditBannerPreset('none');
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl border border-[#7C1826]/20 bg-white text-[#6E1420] text-xs font-semibold hover:bg-red-50 cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <input
+                      type="text"
+                      maxLength={1024}
+                      value={editBannerUrl.startsWith('data:image/') ? '' : editBannerUrl}
+                      onChange={(e) => setEditBannerUrl(e.target.value)}
+                      placeholder={
+                        editBannerUrl.startsWith('data:image/')
+                          ? 'Cropped banner ready (paste an HTTPS image/GIF URL here to replace)'
+                          : 'Or paste any HTTPS Banner Image / Animated GIF URL (Giphy, Tenor, Imgur...)'
+                      }
+                      className="w-full px-3.5 py-2 rounded-xl bg-white border border-[#7C1826]/20 font-mono text-xs text-[#2B0B10] placeholder:text-[#6E1420]/45 focus:outline-none focus:border-[#7C1826]"
+                    />
+
+                    <div className="space-y-1.5">
+                      <span className="block text-[11px] font-bold uppercase text-[#6E1420]/80">
+                        Curated Gaming Banner Presets
                       </span>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {(Object.keys(BANNER_PRESET_STYLES) as ProfileBannerPreset[]).map((presetKey) => {
+                          const preset = BANNER_PRESET_STYLES[presetKey];
+                          const isSelected = !editBannerUrl.trim() && editBannerPreset === presetKey;
+                          return (
+                            <button
+                              key={presetKey}
+                              type="button"
+                              onClick={() => {
+                                setEditBannerUrl('');
+                                setEditBannerPreset(presetKey);
+                              }}
+                              className={`relative h-12 rounded-xl overflow-hidden border text-[11px] font-bold uppercase tracking-wide flex items-center justify-center cursor-pointer transition-all ${
+                                presetKey === 'none'
+                                  ? 'bg-white text-[#6E1420] border-[#7C1826]/25'
+                                  : `${preset.cssClass} text-white border-white/25`
+                              } ${
+                                isSelected
+                                  ? 'ring-2 ring-[#9E1F2E] ring-offset-2 ring-offset-[#FFFDFD]'
+                                  : 'opacity-85 hover:opacity-100'
+                              }`}
+                            >
+                              <span className="relative z-10 drop-shadow-xs px-1.5 text-center leading-tight">
+                                {preset.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Custom Fonts Section */}
+                  <div className="space-y-3">
+                    <span className="flex items-center gap-1.5 text-xs font-bold uppercase text-[#6E1420]">
+                      <Type className="w-3.5 h-3.5 text-[#7C1826]" />
+                      <span>Display Font Style</span>
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {(Object.keys(FONT_OPTIONS) as ProfileFontStyle[]).map((fontKey) => {
+                        const meta = FONT_OPTIONS[fontKey];
+                        const isSelected = !editCustomFontName.trim() && editFontStyle === fontKey;
+                        return (
+                          <button
+                            key={fontKey}
+                            type="button"
+                            onClick={() => {
+                              setEditCustomFontName('');
+                              setEditFontStyle(fontKey);
+                            }}
+                            className={`p-2.5 rounded-xl border text-left cursor-pointer transition-all ${
+                              isSelected
+                                ? 'bg-[#7C1826] text-white border-[#7C1826]'
+                                : 'bg-[#FDF4F4] text-[#2B0B10] border-[#7C1826]/20 hover:border-[#7C1826]/50'
+                            }`}
+                          >
+                            <p
+                              style={{ fontFamily: meta.cssFamily }}
+                              className="text-sm font-bold truncate leading-tight"
+                            >
+                              {meta.sample}
+                            </p>
+                            <p className={`text-[10px] mt-1 ${isSelected ? 'text-[#FFB3BD]' : 'text-[#6E1420]/70'}`}>
+                              {meta.label}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Dynamic Google Font Loader */}
+                    <div className="rounded-2xl bg-[#FDF4F4] border border-[#7C1826]/15 p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="custom-google-font" className="text-xs font-bold uppercase text-[#6E1420]">
+                          Custom Google Font (Load Any Font from Google Fonts)
+                        </label>
+                        {editCustomFontName && (
+                          <button
+                            type="button"
+                            onClick={() => setEditCustomFontName('')}
+                            className="text-[11px] font-bold text-[#7C1826] hover:underline cursor-pointer"
+                          >
+                            Reset to preset
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        id="custom-google-font"
+                        type="text"
+                        maxLength={64}
+                        value={editCustomFontName}
+                        onChange={(e) => setEditCustomFontName(e.target.value)}
+                        placeholder="Type any Google Font name (e.g. Bebas Neue, Silkscreen, Rubik Glitch, Syne)..."
+                        className="w-full px-3.5 py-2 rounded-xl bg-white border border-[#7C1826]/20 text-sm text-[#2B0B10] placeholder:text-[#6E1420]/45 focus:outline-none focus:border-[#7C1826]"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        {POPULAR_GOOGLE_FONTS.map((gf) => (
+                          <button
+                            key={gf}
+                            type="button"
+                            onClick={() => setEditCustomFontName(gf)}
+                            className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                              editCustomFontName.toLowerCase() === gf.toLowerCase()
+                                ? 'bg-[#7C1826] text-white border-[#7C1826]'
+                                : 'bg-white text-[#6E1420] border-[#7C1826]/20 hover:border-[#7C1826]'
+                            }`}
+                          >
+                            {gf}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Name Text Effect */}
+                    <div className="space-y-2">
+                      <span className="flex items-center gap-1.5 text-xs font-bold uppercase text-[#6E1420]">
+                        <Wand2 className="w-3.5 h-3.5 text-[#7C1826]" />
+                        <span>Name Text Effect</span>
+                      </span>
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                        {NAME_EFFECT_OPTIONS.map((eff) => (
+                          <button
+                            key={eff.id}
+                            type="button"
+                            onClick={() => setEditNameEffect(eff.id)}
+                            className={`py-2 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
+                              editNameEffect === eff.id
+                                ? 'bg-[#7C1826] text-white border-[#7C1826]'
+                                : 'bg-[#FDF4F4] text-[#6E1420] border-[#7C1826]/20 hover:border-[#7C1826]/50'
+                            }`}
+                          >
+                            {eff.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 </div>
               )}
 
-              {/* TAB 2: GAMING & SQUAD */}
+              {/* TAB 3: ANIMATIONS & THEME */}
+              {customizeTab === 'animations' && (
+                <div className="space-y-5">
+                  {/* Built-in Card Animations */}
+                  <div className="space-y-2">
+                    <span className="flex items-center gap-1.5 text-xs font-bold uppercase text-[#6E1420]">
+                      <Sparkles className="w-3.5 h-3.5 text-[#7C1826]" />
+                      <span>Built-In Profile Card Animations</span>
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {(Object.keys(ANIMATION_OPTIONS) as ProfileAnimationType[]).map((animKey) => {
+                        const meta = ANIMATION_OPTIONS[animKey];
+                        const isSelected = editCardAnimation === animKey;
+                        return (
+                          <button
+                            key={animKey}
+                            type="button"
+                            onClick={() => setEditCardAnimation(animKey)}
+                            className={`p-2.5 rounded-xl border text-left cursor-pointer transition-all ${
+                              isSelected
+                                ? 'bg-[#7C1826] text-white border-[#7C1826]'
+                                : 'bg-[#FDF4F4] text-[#2B0B10] border-[#7C1826]/20 hover:border-[#7C1826]/50'
+                            }`}
+                          >
+                            <p className="text-xs font-bold uppercase tracking-wide">{meta.label}</p>
+                            <p className={`text-[10px] mt-0.5 ${isSelected ? 'text-[#FFB3BD]' : 'text-[#6E1420]/75'}`}>
+                              {meta.description}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* External Source Animation URL */}
+                  <div className="rounded-2xl bg-[#FDF4F4] border border-[#7C1826]/15 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="custom-anim-url" className="flex items-center gap-1.5 text-xs font-bold uppercase text-[#6E1420]">
+                        <Film className="w-3.5 h-3.5 text-[#7C1826]" />
+                        <span>Custom Animation from External Source</span>
+                      </label>
+                      {editCustomAnimationUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setEditCustomAnimationUrl('')}
+                          className="text-[11px] font-bold text-[#7C1826] hover:underline cursor-pointer"
+                        >
+                          Remove URL
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      id="custom-anim-url"
+                      type="url"
+                      maxLength={1024}
+                      value={editCustomAnimationUrl}
+                      onChange={(e) => setEditCustomAnimationUrl(e.target.value)}
+                      placeholder="https://... (.json LottieFiles, .gif/.webp Giphy/Tenor, or .mp4/.webm loop)"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#7C1826]/20 font-mono text-xs text-[#2B0B10] placeholder:text-[#6E1420]/45 focus:outline-none focus:border-[#7C1826]"
+                    />
+                    <p className="text-[11px] text-[#6E1420]/75 leading-relaxed">
+                      Supports direct HTTPS links to <strong>LottieFiles JSON</strong> (<code>.json</code>), animated <strong>GIF / WebP</strong> (Giphy, Tenor, Imgur), or silent looping <strong>MP4 / WebM</strong> background overlays. Plays automatically on your profile card and community modal.
+                    </p>
+
+                    <div className="flex items-center gap-3 pt-1">
+                      <label htmlFor="custom-anim-opacity" className="text-xs font-bold uppercase text-[#6E1420] shrink-0">
+                        Effect Intensity
+                      </label>
+                      <input
+                        id="custom-anim-opacity"
+                        type="range"
+                        min={10}
+                        max={100}
+                        step={5}
+                        value={editAnimationOpacity}
+                        onChange={(e) => setEditAnimationOpacity(parseInt(e.target.value, 10))}
+                        className="flex-1 accent-[#7C1826] cursor-pointer"
+                      />
+                      <span className="font-mono text-xs font-bold text-[#6E1420] tabular-nums w-10 text-right">
+                        {editAnimationOpacity}%
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Card Theme (8 themes) */}
+                  <div className="space-y-2">
+                    <span className="flex items-center gap-1.5 text-xs font-bold uppercase text-[#6E1420]">
+                      <Palette className="w-3.5 h-3.5 text-[#7C1826]" />
+                      <span>Profile Card Theme</span>
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      {(Object.keys(THEME_CARD_STYLES) as ProfileCardTheme[]).map((themeKey) => {
+                        const option = THEME_CARD_STYLES[themeKey];
+                        return (
+                          <button
+                            key={themeKey}
+                            type="button"
+                            onClick={() => setEditTheme(themeKey)}
+                            className={`py-2.5 px-3 rounded-xl border text-xs font-bold uppercase tracking-wider cursor-pointer flex items-center justify-center gap-2 transition-all ${
+                              option.swatch
+                            } ${
+                              editTheme === themeKey
+                                ? 'ring-2 ring-[#9E1F2E] ring-offset-2 ring-offset-[#FFFDFD]'
+                                : 'opacity-85 hover:opacity-100'
+                            }`}
+                          >
+                            <span>{option.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Accent Color (8 accents) */}
+                  <div className="space-y-2">
+                    <span className="block text-xs font-bold uppercase text-[#6E1420]">
+                      Badge &amp; Accent Color
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {(Object.keys(ACCENT_STYLES) as ProfileAccentColor[]).map((colorKey) => {
+                        const item = ACCENT_STYLES[colorKey];
+                        return (
+                          <button
+                            key={colorKey}
+                            type="button"
+                            onClick={() => setEditAccent(colorKey)}
+                            className={`py-2 px-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-all ${
+                              editAccent === colorKey
+                                ? 'bg-[#7C1826] border-[#7C1826] text-white'
+                                : 'bg-[#FDF4F4] border-[#7C1826]/20 text-[#6E1420] hover:border-[#7C1826]/50'
+                            }`}
+                          >
+                            <span className={`w-3 h-3 rounded-full shrink-0 ${item.swatch}`} />
+                            <span>{item.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 4: GAMING & PRIVACY */}
               {customizeTab === 'gaming' && (
                 <div className="space-y-5">
                   <div className="space-y-2">
@@ -1303,97 +1869,6 @@ export function DashboardView({
                       placeholder="@yourusername"
                       className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#7C1826]/20 font-mono text-sm text-[#2B0B10] placeholder:text-[#6E1420]/45 focus:outline-none focus:border-[#7C1826]"
                     />
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 3: STYLE & PRIVACY */}
-              {customizeTab === 'appearance' && (
-                <div className="space-y-5">
-                  <div className="space-y-2">
-                    <span className="flex items-center gap-1.5 text-xs font-bold uppercase text-[#6E1420]">
-                      <Palette className="w-3.5 h-3.5 text-[#7C1826]" />
-                      <span>Profile Card Theme</span>
-                    </span>
-                    <div className="grid grid-cols-3 gap-3">
-                      {(
-                        [
-                          { id: 'white', label: 'Ivory', swatch: 'bg-white border-[#7C1826]/30 text-[#2B0B10]' },
-                          { id: 'red', label: 'Crimson', swatch: 'bg-[#7C1826] border-[#7C1826] text-white' },
-                          { id: 'black', label: 'Obsidian', swatch: 'bg-[#18070A] border-[#18070A] text-white' },
-                        ] as const
-                      ).map((option) => (
-                        <button
-                          key={option.id}
-                          type="button"
-                          onClick={() => setEditTheme(option.id)}
-                          className={`py-2.5 px-3 rounded-xl border text-xs font-bold uppercase tracking-wider cursor-pointer flex items-center justify-center gap-2 transition-all ${
-                            option.swatch
-                          } ${
-                            editTheme === option.id
-                              ? 'ring-2 ring-[#9E1F2E] ring-offset-2 ring-offset-[#FFFDFD]'
-                              : 'opacity-80 hover:opacity-100'
-                          }`}
-                        >
-                          <span>{option.label}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <span className="block text-xs font-bold uppercase text-[#6E1420]">
-                      Badge &amp; Accent Color
-                    </span>
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                      {(Object.keys(ACCENT_STYLES) as ProfileAccentColor[]).map((colorKey) => {
-                        const item = ACCENT_STYLES[colorKey];
-                        return (
-                          <button
-                            key={colorKey}
-                            type="button"
-                            onClick={() => setEditAccent(colorKey)}
-                            className={`py-2 px-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-all ${
-                              editAccent === colorKey
-                                ? 'bg-[#7C1826] border-[#7C1826] text-white'
-                                : 'bg-[#FDF4F4] border-[#7C1826]/20 text-[#6E1420] hover:border-[#7C1826]/50'
-                            }`}
-                          >
-                            <span className={`w-3 h-3 rounded-full shrink-0 ${item.swatch}`} />
-                            <span>{item.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <span className="block text-xs font-bold uppercase text-[#6E1420]">
-                      Avatar Frame Style
-                    </span>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {(
-                        [
-                          { id: 'none', label: 'Clean' },
-                          { id: 'accent', label: 'Accent Ring' },
-                          { id: 'gold', label: 'Gold Ring' },
-                          { id: 'glow', label: 'Neon Glow' },
-                        ] as const
-                      ).map((frameOpt) => (
-                        <button
-                          key={frameOpt.id}
-                          type="button"
-                          onClick={() => setEditAvatarFrame(frameOpt.id)}
-                          className={`py-2 px-3 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
-                            editAvatarFrame === frameOpt.id
-                              ? 'bg-[#7C1826] text-white border-[#7C1826]'
-                              : 'bg-[#FDF4F4] text-[#6E1420] border-[#7C1826]/20 hover:border-[#7C1826]/50'
-                          }`}
-                        >
-                          {frameOpt.label}
-                        </button>
-                      ))}
-                    </div>
                   </div>
 
                   <div className="space-y-2.5 pt-1">
@@ -1479,6 +1954,35 @@ export function DashboardView({
           </div>
         </div>
       )}
+
+      {/* Interactive Image Cropper Modal for Avatar (1:1) & Banner (16:5) */}
+      <ImageCropModal
+        open={Boolean(cropTarget)}
+        imageSrc={cropTarget?.src || ''}
+        aspectRatio={cropTarget?.mode === 'banner' ? 16 / 5 : 1}
+        title={cropTarget?.mode === 'banner' ? 'Crop Profile Banner (16:5)' : 'Crop Profile Avatar (1:1)'}
+        cropGuide={
+          cropTarget?.mode === 'banner'
+            ? 'banner'
+            : editAvatarShape === 'circle'
+            ? 'circle'
+            : 'rounded'
+        }
+        maxOutputWidth={cropTarget?.mode === 'banner' ? 1120 : 480}
+        maxOutputHeight={cropTarget?.mode === 'banner' ? 350 : 480}
+        maxDataUrlBytes={cropTarget?.mode === 'banner' ? 200_000 : 140_000}
+        onCancel={closeCropper}
+        onApply={(croppedDataUrl) => {
+          if (cropTarget?.mode === 'banner') {
+            setEditBannerUrl(croppedDataUrl);
+            setEditBannerPreset('none');
+          } else {
+            setEditPhotoUrl(croppedDataUrl);
+          }
+          setUploadNotice(null);
+          closeCropper();
+        }}
+      />
 
       {/* 4 Statistics Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">

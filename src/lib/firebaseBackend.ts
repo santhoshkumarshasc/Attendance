@@ -16,6 +16,19 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import {
+  sanitizeAccentColor,
+  sanitizeAnimationOpacity,
+  sanitizeAvatarFrame,
+  sanitizeAvatarShape,
+  sanitizeBannerPreset,
+  sanitizeCardAnimation,
+  sanitizeCardTheme,
+  sanitizeCustomFontName,
+  sanitizeExternalUrl,
+  sanitizeFontStyle,
+  sanitizeNameEffect,
+} from './profileStyles';
 import type {
   AchievementBadge,
   AdminAttendanceRow,
@@ -35,8 +48,13 @@ import type {
   LiveStatusResponse,
   LiveStream,
   ProfileAccentColor,
+  ProfileAnimationType,
   ProfileAvatarFrame,
+  ProfileAvatarShape,
+  ProfileBannerPreset,
   ProfileCardTheme,
+  ProfileFontStyle,
+  ProfileNameEffect,
   PublicRosterMember,
   RankTierInfo,
   UserBadgeAward,
@@ -63,6 +81,16 @@ export interface ProfileCustomizationPayload {
   cardTheme: ProfileCardTheme;
   accentColor: ProfileAccentColor;
   avatarFrame: ProfileAvatarFrame;
+  avatarShape?: ProfileAvatarShape;
+  fontStyle?: ProfileFontStyle;
+  customFontName?: string;
+  bannerUrl?: string;
+  bannerPreset?: ProfileBannerPreset;
+  cardAnimation?: ProfileAnimationType;
+  customAnimationUrl?: string;
+  animationOpacity?: number;
+  nameEffect?: ProfileNameEffect;
+  statusMood?: string;
   showHandlePublic: boolean;
   showGamePublic: boolean;
 }
@@ -304,25 +332,19 @@ function mapUserDocToAppUser(uid: string, data: Record<string, any>): AppUser {
     favoriteGame: typeof data.favoriteGame === 'string' ? data.favoriteGame : '',
     squadTag: typeof data.squadTag === 'string' ? data.squadTag : '',
     discordTag: typeof data.discordTag === 'string' ? data.discordTag : '',
-    cardTheme:
-      data.cardTheme === 'white' || data.cardTheme === 'black' || data.cardTheme === 'red'
-        ? data.cardTheme
-        : 'black',
-    accentColor:
-      data.accentColor === 'red' ||
-      data.accentColor === 'gold' ||
-      data.accentColor === 'emerald' ||
-      data.accentColor === 'cyan' ||
-      data.accentColor === 'violet'
-        ? data.accentColor
-        : 'red',
-    avatarFrame:
-      data.avatarFrame === 'none' ||
-      data.avatarFrame === 'accent' ||
-      data.avatarFrame === 'gold' ||
-      data.avatarFrame === 'glow'
-        ? data.avatarFrame
-        : 'none',
+    cardTheme: sanitizeCardTheme(data.cardTheme),
+    accentColor: sanitizeAccentColor(data.accentColor),
+    avatarFrame: sanitizeAvatarFrame(data.avatarFrame),
+    avatarShape: sanitizeAvatarShape(data.avatarShape),
+    fontStyle: sanitizeFontStyle(data.fontStyle),
+    customFontName: sanitizeCustomFontName(data.customFontName),
+    bannerUrl: typeof data.bannerUrl === 'string' ? data.bannerUrl : '',
+    bannerPreset: sanitizeBannerPreset(data.bannerPreset),
+    cardAnimation: sanitizeCardAnimation(data.cardAnimation),
+    customAnimationUrl: typeof data.customAnimationUrl === 'string' ? data.customAnimationUrl : '',
+    animationOpacity: sanitizeAnimationOpacity(data.animationOpacity),
+    nameEffect: sanitizeNameEffect(data.nameEffect),
+    statusMood: typeof data.statusMood === 'string' ? data.statusMood : '',
     showHandlePublic: data.showHandlePublic !== false,
     showGamePublic: data.showGamePublic !== false,
     youtubeChannelId: typeof data.youtubeChannelId === 'string' ? data.youtubeChannelId : '',
@@ -670,9 +692,19 @@ async function getOrCreateCurrentUserInternal(
         favoriteGame: data.showGamePublic === false ? '' : clampString(data.favoriteGame, 80),
         squadTag: clampString(data.squadTag, 32),
         bio: clampString(data.bio, 300),
-        cardTheme: data.cardTheme || 'black',
-        accentColor: data.accentColor || 'red',
-        avatarFrame: data.avatarFrame || 'none',
+        cardTheme: sanitizeCardTheme(data.cardTheme),
+        accentColor: sanitizeAccentColor(data.accentColor),
+        avatarFrame: sanitizeAvatarFrame(data.avatarFrame),
+        avatarShape: sanitizeAvatarShape(data.avatarShape),
+        fontStyle: sanitizeFontStyle(data.fontStyle),
+        customFontName: sanitizeCustomFontName(data.customFontName),
+        bannerUrl: sanitizeExternalUrl(data.bannerUrl, 220000),
+        bannerPreset: sanitizeBannerPreset(data.bannerPreset),
+        cardAnimation: sanitizeCardAnimation(data.cardAnimation),
+        customAnimationUrl: sanitizeExternalUrl(data.customAnimationUrl, 1024),
+        animationOpacity: sanitizeAnimationOpacity(data.animationOpacity),
+        nameEffect: sanitizeNameEffect(data.nameEffect),
+        statusMood: clampString(data.statusMood, 48),
         youtubeChannelId: clampString(data.youtubeChannelId, 128),
         youtubeChannelTitle: clampString(data.youtubeChannelTitle, 120),
         youtubeChannelHandle: clampString(data.youtubeChannelHandle, 80),
@@ -714,25 +746,19 @@ export async function updateCurrentUserProfile(input: ProfileCustomizationPayloa
   const favoriteGame = clampString(input.favoriteGame, 80);
   const squadTag = clampString(input.squadTag, 32);
   const discordTag = clampString(input.discordTag, 64);
-  const cardTheme: ProfileCardTheme =
-    input.cardTheme === 'white' || input.cardTheme === 'black' || input.cardTheme === 'red'
-      ? input.cardTheme
-      : 'black';
-  const accentColor: ProfileAccentColor =
-    input.accentColor === 'red' ||
-    input.accentColor === 'gold' ||
-    input.accentColor === 'emerald' ||
-    input.accentColor === 'cyan' ||
-    input.accentColor === 'violet'
-      ? input.accentColor
-      : 'red';
-  const avatarFrame: ProfileAvatarFrame =
-    input.avatarFrame === 'none' ||
-    input.avatarFrame === 'accent' ||
-    input.avatarFrame === 'gold' ||
-    input.avatarFrame === 'glow'
-      ? input.avatarFrame
-      : 'none';
+  const cardTheme = sanitizeCardTheme(input.cardTheme);
+  const accentColor = sanitizeAccentColor(input.accentColor);
+  const avatarFrame = sanitizeAvatarFrame(input.avatarFrame);
+  const avatarShape = sanitizeAvatarShape(input.avatarShape);
+  const fontStyle = sanitizeFontStyle(input.fontStyle);
+  const customFontName = sanitizeCustomFontName(input.customFontName);
+  const bannerUrl = sanitizeExternalUrl(input.bannerUrl, 220000);
+  const bannerPreset = sanitizeBannerPreset(input.bannerPreset);
+  const cardAnimation = sanitizeCardAnimation(input.cardAnimation);
+  const customAnimationUrl = sanitizeExternalUrl(input.customAnimationUrl, 1024);
+  const animationOpacity = sanitizeAnimationOpacity(input.animationOpacity);
+  const nameEffect = sanitizeNameEffect(input.nameEffect);
+  const statusMood = clampString(input.statusMood, 48);
 
   const publicRef = doc(db, 'public_profiles', uid);
   const publicSnap = await getDoc(publicRef).catch(() => null);
@@ -748,6 +774,16 @@ export async function updateCurrentUserProfile(input: ProfileCustomizationPayloa
     cardTheme,
     accentColor,
     avatarFrame,
+    avatarShape,
+    fontStyle,
+    customFontName,
+    bannerUrl,
+    bannerPreset,
+    cardAnimation,
+    customAnimationUrl,
+    animationOpacity,
+    nameEffect,
+    statusMood,
     showHandlePublic: Boolean(input.showHandlePublic),
     showGamePublic: Boolean(input.showGamePublic),
     updatedAt: serverTimestamp(),
@@ -763,6 +799,16 @@ export async function updateCurrentUserProfile(input: ProfileCustomizationPayloa
       cardTheme,
       accentColor,
       avatarFrame,
+      avatarShape,
+      fontStyle,
+      customFontName,
+      bannerUrl,
+      bannerPreset,
+      cardAnimation,
+      customAnimationUrl,
+      animationOpacity,
+      nameEffect,
+      statusMood,
       updatedAt: serverTimestamp(),
     });
   }
@@ -1688,9 +1734,19 @@ export async function getLeaderboard(
         favoriteGame: String(data.favoriteGame || ''),
         squadTag: String(data.squadTag || ''),
         bio: String(data.bio || ''),
-        cardTheme: (data.cardTheme || 'black') as ProfileCardTheme,
-        accentColor: (data.accentColor || 'red') as ProfileAccentColor,
-        avatarFrame: (data.avatarFrame || 'none') as ProfileAvatarFrame,
+        cardTheme: sanitizeCardTheme(data.cardTheme),
+        accentColor: sanitizeAccentColor(data.accentColor),
+        avatarFrame: sanitizeAvatarFrame(data.avatarFrame),
+        avatarShape: sanitizeAvatarShape(data.avatarShape),
+        fontStyle: sanitizeFontStyle(data.fontStyle),
+        customFontName: sanitizeCustomFontName(data.customFontName),
+        bannerUrl: typeof data.bannerUrl === 'string' ? data.bannerUrl : '',
+        bannerPreset: sanitizeBannerPreset(data.bannerPreset),
+        cardAnimation: sanitizeCardAnimation(data.cardAnimation),
+        customAnimationUrl: typeof data.customAnimationUrl === 'string' ? data.customAnimationUrl : '',
+        animationOpacity: sanitizeAnimationOpacity(data.animationOpacity),
+        nameEffect: sanitizeNameEffect(data.nameEffect),
+        statusMood: typeof data.statusMood === 'string' ? data.statusMood : '',
         rankTier: computeRankTier(typeof data.points === 'number' ? data.points : points).name,
         photoUrl: String(data.photoUrl || ''),
         youtubeChannelId: String(data.youtubeChannelId || ''),
@@ -1789,9 +1845,19 @@ export async function getCommunityHub(): Promise<CommunityHubResponse> {
         favoriteGame: String(data.favoriteGame || ''),
         squadTag: String(data.squadTag || ''),
         bio: String(data.bio || ''),
-        cardTheme: (data.cardTheme || 'black') as ProfileCardTheme,
-        accentColor: (data.accentColor || 'red') as ProfileAccentColor,
-        avatarFrame: (data.avatarFrame || 'none') as ProfileAvatarFrame,
+        cardTheme: sanitizeCardTheme(data.cardTheme),
+        accentColor: sanitizeAccentColor(data.accentColor),
+        avatarFrame: sanitizeAvatarFrame(data.avatarFrame),
+        avatarShape: sanitizeAvatarShape(data.avatarShape),
+        fontStyle: sanitizeFontStyle(data.fontStyle),
+        customFontName: sanitizeCustomFontName(data.customFontName),
+        bannerUrl: typeof data.bannerUrl === 'string' ? data.bannerUrl : '',
+        bannerPreset: sanitizeBannerPreset(data.bannerPreset),
+        cardAnimation: sanitizeCardAnimation(data.cardAnimation),
+        customAnimationUrl: typeof data.customAnimationUrl === 'string' ? data.customAnimationUrl : '',
+        animationOpacity: sanitizeAnimationOpacity(data.animationOpacity),
+        nameEffect: sanitizeNameEffect(data.nameEffect),
+        statusMood: typeof data.statusMood === 'string' ? data.statusMood : '',
         youtubeChannelId: String(data.youtubeChannelId || ''),
         youtubeChannelTitle: String(data.youtubeChannelTitle || ''),
         youtubeChannelHandle: String(data.youtubeChannelHandle || ''),
