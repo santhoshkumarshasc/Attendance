@@ -462,7 +462,7 @@ service cloud.firestore {
 
     // 2. Public Profiles (ZERO PII — Powers Leaderboard & Squad Roster)
     match /public_profiles/{userId} {
-      allow get: if isValidId(userId) && (existing().isPublic == true || isOwner(userId) || isAdmin());
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin() || (resource != null && existing().isPublic == true));
       allow list: if resource.data.isPublic == true || isAdmin();
       allow create: if isValidId(userId)
         && isValidPublicProfile(incoming(), userId)
@@ -535,7 +535,7 @@ service cloud.firestore {
 
     // 4. Livestreams (Public read, Admin full control, Verified member atomic counter increment on check-in)
     match /livestreams/{videoId} {
-      allow get: if isValidId(videoId) && (existing().isPublic == true || isAdmin());
+      allow get: if isValidId(videoId) && (isAdmin() || (resource != null && existing().isPublic == true));
       allow list: if resource.data.isPublic == true || isAdmin();
       allow create: if isValidId(videoId)
         && isAdmin()
@@ -580,7 +580,11 @@ service cloud.firestore {
 
     // 6. Attendance Records (Cryptographically verified against live stream codeHash)
     match /attendance/{recordId} {
-      allow get: if isValidId(recordId) && (isOwner(existing().userId) || isAdmin());
+      allow get: if isValidId(recordId) && (
+        isAdmin()
+        || (resource != null && isOwner(existing().userId))
+        || (resource == null && isVerifiedUser() && recordId.matches('^.+_' + request.auth.uid + '$'))
+      );
       allow list: if isAdmin() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(recordId)
         && isValidAttendanceRecord(incoming(), recordId)
@@ -604,7 +608,7 @@ service cloud.firestore {
 
     // 7. Community Notices
     match /community_notices/{noticeId} {
-      allow get: if isValidId(noticeId) && (existing().isPublished == true || isAdmin());
+      allow get: if isValidId(noticeId) && (isAdmin() || (resource != null && existing().isPublished == true));
       allow list: if resource.data.isPublished == true || isAdmin();
       allow create: if isValidId(noticeId)
         && isAdmin()
@@ -622,7 +626,7 @@ service cloud.firestore {
 
     // 8. Community Polls & Subcollection Votes
     match /community_polls/{pollId} {
-      allow get: if isValidId(pollId) && (existing().isPublished == true || isAdmin());
+      allow get: if isValidId(pollId) && (isAdmin() || (resource != null && existing().isPublished == true));
       allow list: if resource.data.isPublished == true || isAdmin();
       allow create: if isValidId(pollId)
         && isAdmin()
@@ -675,7 +679,7 @@ service cloud.firestore {
 
     // 9A. Custom Badges Catalog (Admin authored, public read for active badges)
     match /custom_badges/{badgeId} {
-      allow get: if isValidId(badgeId) && (existing().isActive == true || isAdmin());
+      allow get: if isValidId(badgeId) && (isAdmin() || (resource != null && existing().isActive == true));
       allow list: if resource.data.isActive == true || isAdmin();
       allow create: if isValidId(badgeId)
         && isValidCustomBadge(incoming(), badgeId)
@@ -693,7 +697,7 @@ service cloud.firestore {
 
     // 9B. User Badge Awards (Strictly Admin awarded/revoked; public display on Leaderboard/Roster/Dashboard)
     match /user_badges/{awardId} {
-      allow get: if isValidId(awardId) && (existing().isPublic == true || isOwner(existing().userId) || isAdmin());
+      allow get: if isValidId(awardId) && (isAdmin() || (resource != null && (existing().isPublic == true || isOwner(existing().userId))));
       allow list: if resource.data.isPublic == true || isAdmin() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(awardId)
         && isValidUserBadgeAward(incoming(), awardId)

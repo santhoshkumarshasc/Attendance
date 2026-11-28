@@ -41,6 +41,7 @@ import type {
   CustomBadgeIcon,
   LiveStream,
   UserBadgeAward,
+  YouTubeDetectionResult,
 } from '../types/app';
 
 type AdminTab = 'overview' | 'livestreams' | 'users' | 'attendance' | 'community' | 'badges' | 'settings';
@@ -95,6 +96,8 @@ export function AdminDashboardView({
     code: string;
   } | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [ytDetection, setYtDetection] = useState<YouTubeDetectionResult | null>(null);
+  const [syncingYouTube, setSyncingYouTube] = useState(false);
 
   // Edit user modal state
   const [editingUser, setEditingUser] = useState<AppUser | null>(null);
@@ -221,6 +224,60 @@ export function AdminDashboardView({
     if (tab === 'settings') void loadAuditAndSettings().catch(() => {});
   }, [tab, user, loadUsers, loadAttendance, loadLivestreams, loadCommunityHub, loadCustomBadges, loadAuditAndSettings]);
 
+  useEffect(() => {
+    if (!user || user.role !== 'admin' || tab !== 'livestreams') return;
+    let cancelled = false;
+    const runAutoDetect = async () => {
+      setSyncingYouTube(true);
+      try {
+        const poll = await apiRequest<{
+          liveStream: LiveStream | null;
+          code?: string;
+          autoActivated?: boolean;
+          autoEnded?: boolean;
+          endedTitle?: string;
+          detected?: YouTubeDetectionResult | null;
+          error: string | null;
+        }>('/api/admin/livestreams/refresh', {
+          method: 'POST',
+          requireAuth: true,
+          body: { force: false },
+        });
+        if (cancelled) return;
+        if (poll.detected) {
+          setYtDetection(poll.detected);
+        }
+        if (poll.autoActivated && poll.liveStream) {
+          if (poll.code) setGeneratedCodeReveal({ code: poll.code });
+          await Promise.all([loadOverview(), loadLivestreams(), onRefreshGlobalLive()]);
+          showNotice(
+            'success',
+            `Auto-detected YouTube Live "${poll.liveStream.title}" and opened attendance${poll.code ? ` (Code: ${poll.code})` : ''}!`
+          );
+        } else if (poll.autoEnded) {
+          setGeneratedCodeReveal(null);
+          await Promise.all([loadOverview(), loadLivestreams(), onRefreshGlobalLive()]);
+          showNotice(
+            'success',
+            `YouTube livestream "${poll.endedTitle || 'session'}" ended — attendance closed automatically.`
+          );
+        }
+      } catch {
+        // Non-fatal background check
+      } finally {
+        if (!cancelled) setSyncingYouTube(false);
+      }
+    };
+    void runAutoDetect();
+    const timer = setInterval(() => {
+      void runAutoDetect();
+    }, 30_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [tab, user, loadOverview, loadLivestreams, onRefreshGlobalLive]);
+
   if (!user || user.role !== 'admin') {
     return (
       <div className="max-w-xl mx-auto px-4 py-16">
@@ -320,21 +377,59 @@ export function AdminDashboardView({
 
   const handleRefreshYouTube = async () => {
     setBusy(true);
+    setSyncingYouTube(true);
     try {
-      const poll = await apiRequest<{ liveStream: LiveStream | null; error: string | null }>(
-        '/api/admin/livestreams/refresh',
-        { method: 'POST', requireAuth: true }
-      );
+      const poll = await apiRequest<{
+        liveStream: LiveStream | null;
+        code?: string;
+        autoActivated?: boolean;
+        autoEnded?: boolean;
+        endedTitle?: string;
+        detected?: YouTubeDetectionResult | null;
+        error: string | null;
+      }>('/api/admin/livestreams/refresh', {
+        method: 'POST',
+        requireAuth: true,
+        body: { force: true },
+      });
+      if (poll.detected) {
+        setYtDetection(poll.detected);
+      }
+      if (poll.autoActivated && poll.code) {
+        setGeneratedCodeReveal({ code: poll.code });
+      }
+      if (poll.autoEnded) {
+        setGeneratedCodeReveal(null);
+      }
       await Promise.all([loadOverview(), loadLivestreams(), onRefreshGlobalLive()]);
-      if (poll.liveStream) {
-        showNotice('success', `Active livestream synced from Firebase: ${poll.liveStream.title}`);
+      if (poll.error) {
+        showNotice('error', poll.error);
+      } else if (poll.autoActivated && poll.liveStream) {
+        showNotice(
+          'success',
+          `Auto-detected YouTube Live "${poll.liveStream.title}"! Attendance opened with code ${poll.code || 'active'}.`
+        );
+      } else if (poll.autoEnded) {
+        showNotice(
+          'success',
+          `Detected "${poll.endedTitle || 'livestream'}" ended on YouTube. Attendance closed automatically.`
+        );
+      } else if (poll.liveStream) {
+        showNotice(
+          'success',
+          `YouTube Live active: ${poll.liveStream.title}${poll.liveStream.watchingText ? ` (${poll.liveStream.watchingText})` : ''}`
+        );
       } else {
-        showNotice('success', 'Firebase synced: No active livestream right now.');
+        showNotice(
+          'success',
+          `Checked ${poll.detected?.channel.channelHandle || '@SodaCraftTamil'} on YouTube: Channel is currently offline.`
+        );
       }
     } catch (err) {
-      showNotice('error', err instanceof Error ? err.message : 'Firebase live sync failed.');
+      showNotice('error', err instanceof Error ? err.message : 'YouTube auto-detection failed.');
     } finally {
       setBusy(false);
+      setSyncingYouTube(false);
     }
   };
 
@@ -1365,18 +1460,56 @@ export function AdminDashboardView({
                     Livestream &amp; Today&apos;s Attendance Code
                   </h2>
                   <p className="text-xs text-[#6E1420]/80 mt-1">
-                    Powered 100% by <strong className="text-[#2B0B10]">Firebase Firestore</strong> · Hashed code verification enabled
+                    Auto-detecting YouTube Live every 30s (no API key needed) · Synced to <strong className="text-[#2B0B10]">Firebase Firestore</strong>
                   </p>
                 </div>
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || syncingYouTube}
                   onClick={() => void handleRefreshYouTube()}
-                  className="btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#7C1826] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] whitespace-nowrap shrink-0 cursor-pointer"
+                  className="btn-smooth inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#7C1826] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#6E1420] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
-                  <span>Sync Live State</span>
+                  <RefreshCw className={`w-3.5 h-3.5 ${busy || syncingYouTube ? 'animate-spin' : ''}`} />
+                  <span>{syncingYouTube ? 'Checking YouTube...' : 'Detect YouTube Live Now'}</span>
                 </button>
+              </div>
+
+              {/* YouTube Auto-Detector Status Strip */}
+              <div className="rounded-2xl bg-[#FDF4F4] border border-[#7C1826]/18 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                      ytDetection?.liveStream ? 'bg-emerald-500 animate-pulse' : 'bg-[#7C1826]/40'
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <p className="font-bold text-[#2B0B10] truncate">
+                      YouTube Auto-Detector:{' '}
+                      <span className="text-[#7C1826]">
+                        {ytDetection?.channel.channelName || 'SodaCraftTamil'}{' '}
+                        ({ytDetection?.channel.channelHandle || '@SodaCraftTamil'})
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-[#6E1420]/75">
+                      {ytDetection?.liveStream
+                        ? `LIVE detected: "${ytDetection.liveStream.title}"${
+                            ytDetection.liveStream.watchingText ? ` · ${ytDetection.liveStream.watchingText}` : ''
+                          }`
+                        : ytDetection
+                        ? `Channel offline · Checked ${new Date(ytDetection.checkedAt).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            second: '2-digit',
+                          })} · Auto-opens when live`
+                        : 'Checking YouTube channel streams automatically...'}
+                    </p>
+                  </div>
+                </div>
+                {ytDetection?.channel.channelId && (
+                  <span className="font-mono text-[11px] text-[#6E1420]/75 px-2.5 py-1 rounded-lg bg-white border border-[#7C1826]/15 shrink-0">
+                    {ytDetection.channel.channelId}
+                  </span>
+                )}
               </div>
 
               {overview?.activeStream ? (
@@ -1581,6 +1714,38 @@ export function AdminDashboardView({
                       <span>{busy ? 'Activating...' : 'Go Live & Open Attendance'}</span>
                     </button>
                   </div>
+
+                  {ytDetection && ytDetection.recentStreams.length > 0 && (
+                    <div className="pt-4 border-t border-white/15 space-y-2.5">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#FFB3BD]">
+                        Recent Streams Detected on {ytDetection.channel.channelHandle} (Click to Pre-fill)
+                      </p>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                        {ytDetection.recentStreams.slice(0, 3).map((rs) => (
+                          <button
+                            key={rs.videoId}
+                            type="button"
+                            onClick={() => {
+                              setLiveYoutubeUrl(rs.youtubeUrl);
+                              setLiveStreamTitle(rs.title);
+                            }}
+                            className="text-left p-2.5 rounded-xl bg-white/10 hover:bg-white/18 border border-white/15 flex items-center gap-2.5 transition-colors cursor-pointer"
+                          >
+                            <img
+                              src={rs.thumbnailUrl}
+                              alt={rs.title}
+                              referrerPolicy="no-referrer"
+                              className="w-16 h-10 rounded-lg object-cover shrink-0 bg-black/30"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-semibold text-white line-clamp-1">{rs.title}</p>
+                              <p className="text-[10px] text-[#FFB3BD] truncate">{rs.metaText || rs.videoId}</p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </form>
               )}
             </div>

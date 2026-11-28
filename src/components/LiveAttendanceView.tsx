@@ -188,9 +188,15 @@ export function LiveAttendanceView({
 
             <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-t border-white/15">
               <div className="space-y-1">
-                <div className="flex items-center gap-2.5 text-xs text-[#FFB3BD] font-bold uppercase tracking-wider">
+                <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#FFB3BD] font-bold uppercase tracking-wider">
                   <Radio className="w-3.5 h-3.5" />
                   <span>LIVE NOW</span>
+                  {liveStream.watchingText && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-white tabular-nums">{liveStream.watchingText}</span>
+                    </>
+                  )}
                   <span aria-hidden="true">·</span>
                   <span className="text-white/80 tabular-nums">
                     Started{' '}
@@ -324,9 +330,29 @@ export function LiveAttendanceView({
                     disabled={!attendanceOpen || submitting}
                     placeholder={attendanceOpen ? 'ENTER STREAM CODE' : 'CODE NOT OPENED YET'}
                     value={code}
-                    onChange={(e) => setCode(e.target.value.toUpperCase())}
+                    onChange={(e) => {
+                      setCode(e.target.value.toUpperCase());
+                      if (submitError) setSubmitError(null);
+                    }}
                     className="w-full px-4 py-3.5 rounded-xl border-2 border-[#7C1826]/25 bg-white font-mono text-base font-bold tracking-widest text-center uppercase text-[#2B0B10] placeholder:text-[#6E1420]/40 focus:outline-none focus:border-[#7C1826] disabled:opacity-50"
                   />
+
+                  {!attendanceOpen && liveStream.autoDetected && (
+                    <div className="p-3 rounded-xl bg-white border border-[#7C1826]/20 text-xs text-[#6E1420] space-y-2">
+                      <p>
+                        Auto-detected live on YouTube. The attendance code box unlocks automatically once an Admin opens attendance.
+                      </p>
+                      {user.role === 'admin' && (
+                        <button
+                          type="button"
+                          onClick={() => onNavigate('admin')}
+                          className="btn-smooth w-full py-2 rounded-lg bg-[#7C1826] text-white text-[11px] font-bold uppercase tracking-wider hover:bg-[#6E1420] cursor-pointer"
+                        >
+                          Open Admin Panel to View Code
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                   {submitError && (
                     <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-center gap-2">

@@ -13,6 +13,7 @@ import { AboutView } from './components/AboutView';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { YouTubeOnboardingModal } from './components/YouTubeOnboardingModal';
 import { apiRequest } from './lib/api';
+import { subscribeToPublicLivestreams } from './lib/firebaseBackend';
 import type { AppPage, AppUser, LiveStatusResponse } from './types/app';
 
 function AppShell({
@@ -42,8 +43,30 @@ function AppShell({
   } = useAuth();
 
   useEffect(() => {
-    // Keep route valid
-  }, [currentPage, onNavigate]);
+    if (!user || user.role !== 'admin') return;
+    let cancelled = false;
+    const syncYouTube = async () => {
+      try {
+        const res = await apiRequest<{ autoActivated?: boolean; autoEnded?: boolean }>(
+          '/api/admin/livestreams/refresh',
+          { method: 'POST', requireAuth: true, body: { force: false } }
+        );
+        if (!cancelled && (res.autoActivated || res.autoEnded)) {
+          await onRefreshLive();
+        }
+      } catch {
+        // Non-fatal background check
+      }
+    };
+    void syncYouTube();
+    const timer = setInterval(() => {
+      void syncYouTube();
+    }, 30_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [user?.id, user?.role, onRefreshLive]);
 
   const handleProfileNav = () => {
     if (!user) {
@@ -304,10 +327,16 @@ export default function App() {
 
   useEffect(() => {
     void fetchLiveStatus();
+    const unsubscribe = subscribeToPublicLivestreams(() => {
+      void fetchLiveStatus();
+    });
     const timer = setInterval(() => {
       void fetchLiveStatus();
-    }, 45_000);
-    return () => clearInterval(timer);
+    }, 30_000);
+    return () => {
+      unsubscribe();
+      clearInterval(timer);
+    };
   }, [fetchLiveStatus]);
 
   const handleNavigate = useCallback((page: AppPage) => {

@@ -48,6 +48,8 @@ export interface LiveStream {
   status: 'live' | 'ended';
   attendanceOpen: boolean;
   concurrentViewers?: number;
+  watchingText?: string;
+  autoDetected?: boolean;
   attendanceCount?: number;
 }
 
@@ -57,6 +59,30 @@ export interface UpcomingStream {
   thumbnailUrl: string;
   youtubeUrl: string;
   scheduledStartTime: string | null;
+}
+
+export interface RecentYouTubeStream {
+  videoId: string;
+  title: string;
+  thumbnailUrl: string;
+  youtubeUrl: string;
+  metaText: string;
+}
+
+export interface YouTubeDetectionResult {
+  ok: boolean;
+  checkedAt: string;
+  channel: ChannelInfo;
+  liveStream: {
+    videoId: string;
+    title: string;
+    thumbnailUrl: string;
+    youtubeUrl: string;
+    concurrentViewers?: number;
+    watchingText?: string;
+  } | null;
+  upcomingStreams: UpcomingStream[];
+  recentStreams: RecentYouTubeStream[];
 }
 
 export interface ChannelInfo {
@@ -74,6 +100,8 @@ export interface LiveStatusResponse {
   channelInfo: ChannelInfo;
   liveStream: LiveStream | null;
   upcomingStreams: UpcomingStream[];
+  recentYouTubeStreams?: RecentYouTubeStream[];
+  youtubeAutoDetected?: boolean;
   currentAttendanceCount: number;
   activeCodeExpiresAt: string | null;
   communityStats: {

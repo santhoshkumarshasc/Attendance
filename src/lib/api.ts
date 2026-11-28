@@ -26,6 +26,7 @@ import {
   adminRevokeCustomBadge,
   adminSaveSettings,
   adminStartYouTubeLivestream,
+  adminSyncYouTubeLivestream,
   adminToggleStreamAttendance,
   adminUpdateCustomBadge,
   adminUpdateNotice,
@@ -166,8 +167,7 @@ export async function apiRequest<T>(
       })) as unknown as T;
     }
     if (path === '/api/admin/livestreams/refresh' && method === 'POST') {
-      const status = await getLiveStatus();
-      return { liveStream: status.liveStream, error: null } as unknown as T;
+      return (await adminSyncYouTubeLivestream(Boolean(body.force))) as unknown as T;
     }
     if (path === '/api/admin/livestreams' && method === 'DELETE') {
       return (await adminClearEndedLivestreams()) as unknown as T;
