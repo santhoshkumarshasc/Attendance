@@ -489,9 +489,13 @@ export function AuthProvider({
 
   const updateProfile = useCallback(
     async (input: ProfileCustomizationInput): Promise<AppUser> => {
-      const res = await updateCurrentUserProfile(input);
-      commitUser(res.user);
-      return res.user;
+      try {
+        const res = await updateCurrentUserProfile(input);
+        commitUser(res.user);
+        return res.user;
+      } catch (err) {
+        throw new Error(formatUserFriendlyError(err, 'Could not save profile changes.'));
+      }
     },
     [commitUser]
   );

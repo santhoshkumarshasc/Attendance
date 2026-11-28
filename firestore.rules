@@ -54,6 +54,10 @@ service cloud.firestore {
       );
     }
 
+    function safeNum(data, key, fallback) {
+      return (key in data && (data[key] is int || data[key] is float)) ? data[key] : fallback;
+    }
+
     function isOptionalString(data, key, maxLen) {
       return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
     }
@@ -74,21 +78,26 @@ service cloud.firestore {
         || (
           'youtubeChannelId' in incomingData
           && incomingData.youtubeChannelId == existingData.youtubeChannelId
-          && (!('youtubeChannelHandle' in existingData) || existingData.youtubeChannelHandle == null || incomingData.youtubeChannelHandle == existingData.youtubeChannelHandle)
-          && (!('youtubeChannelUrl' in existingData) || existingData.youtubeChannelUrl == null || incomingData.youtubeChannelUrl == existingData.youtubeChannelUrl)
+          && (!('youtubeChannelHandle' in existingData) || existingData.youtubeChannelHandle == null || existingData.youtubeChannelHandle == '' || ('youtubeChannelHandle' in incomingData && incomingData.youtubeChannelHandle == existingData.youtubeChannelHandle))
+          && (!('youtubeChannelUrl' in existingData) || existingData.youtubeChannelUrl == null || existingData.youtubeChannelUrl == '' || ('youtubeChannelUrl' in incomingData && incomingData.youtubeChannelUrl == existingData.youtubeChannelUrl))
         );
     }
 
-    // Single-read livestream verification for attendance creation (keeps batch rule calls well under Firestore limits)
+    // Single-read livestream verification for attendance creation (null-safe for legacy docs)
     function hasValidAttendanceStream(videoId, codeHash, pointsAwarded) {
       let streamPath = /databases/$(database)/documents/livestreams/$(videoId);
       let stream = get(streamPath).data;
+      let expectedPoints = ('pointsPerAttendance' in stream && (stream.pointsPerAttendance is int || stream.pointsPerAttendance is float) && stream.pointsPerAttendance >= 1 && stream.pointsPerAttendance <= 100)
+        ? stream.pointsPerAttendance
+        : 10;
       return exists(streamPath)
         && stream.status == 'live'
         && stream.attendanceOpen == true
+        && 'codeHash' in stream
+        && stream.codeHash is string
         && stream.codeHash != ''
         && codeHash == stream.codeHash
-        && pointsAwarded == (('pointsPerAttendance' in stream) ? stream.pointsPerAttendance : 10);
+        && pointsAwarded == expectedPoints;
     }
 
     // Replay-proof atomic attendance check-in verification for user_profiles / public_profiles
@@ -103,10 +112,13 @@ service cloud.firestore {
     function hasMatchingOwnerProfileForPublicCreate(userId, incomingData) {
       let profilePath = /databases/$(database)/documents/user_profiles/$(userId);
       let profile = get(profilePath).data;
+      let expectedStatus = ('status' in profile && profile.status is string && profile.status in ['approved', 'pending', 'rejected', 'suspended'])
+        ? profile.status
+        : 'approved';
       return exists(profilePath)
-        && incomingData.points == (('points' in profile) ? profile.points : 0)
-        && incomingData.streamsAttended == (('streamsAttended' in profile) ? profile.streamsAttended : 0)
-        && incomingData.status == (('status' in profile) ? profile.status : 'approved');
+        && incomingData.points == safeNum(profile, 'points', 0)
+        && incomingData.streamsAttended == safeNum(profile, 'streamsAttended', 0)
+        && incomingData.status == expectedStatus;
     }
 
     // Single-read poll verification for vote writes
@@ -115,6 +127,9 @@ service cloud.firestore {
       let poll = get(pollPath).data;
       return exists(pollPath)
         && poll.isOpen == true
+        && 'options' in poll
+        && poll.options is list
+        && optionIndex >= 0
         && optionIndex < poll.options.size();
     }
 
@@ -134,18 +149,18 @@ service cloud.firestore {
         && isOptionalString(data, 'favoriteGame', 80)
         && isOptionalString(data, 'squadTag', 32)
         && isOptionalString(data, 'discordTag', 64)
-        && (!('cardTheme' in data) || data.cardTheme == null || (data.cardTheme is string && data.cardTheme in ['white', 'black', 'red', 'midnight', 'emerald', 'royal', 'sunset', 'glass']))
-        && (!('accentColor' in data) || data.accentColor == null || (data.accentColor is string && data.accentColor in ['red', 'gold', 'emerald', 'cyan', 'violet', 'rose', 'amber', 'lime']))
-        && (!('avatarFrame' in data) || data.avatarFrame == null || (data.avatarFrame is string && data.avatarFrame in ['none', 'accent', 'gold', 'glow', 'rainbow', 'fire', 'cyber', 'pixel']))
-        && (!('avatarShape' in data) || data.avatarShape == null || (data.avatarShape is string && data.avatarShape in ['rounded', 'circle', 'hexagon', 'square']))
-        && (!('fontStyle' in data) || data.fontStyle == null || (data.fontStyle is string && data.fontStyle in ['outfit', 'press-start', 'orbitron', 'cinzel', 'bangers', 'oswald', 'jetbrains', 'playfair']))
+        && (!('cardTheme' in data) || data.cardTheme == null || data.cardTheme == '' || (data.cardTheme is string && data.cardTheme in ['white', 'black', 'red', 'midnight', 'emerald', 'royal', 'sunset', 'glass']))
+        && (!('accentColor' in data) || data.accentColor == null || data.accentColor == '' || (data.accentColor is string && data.accentColor in ['red', 'gold', 'emerald', 'cyan', 'violet', 'rose', 'amber', 'lime']))
+        && (!('avatarFrame' in data) || data.avatarFrame == null || data.avatarFrame == '' || (data.avatarFrame is string && data.avatarFrame in ['none', 'accent', 'gold', 'glow', 'rainbow', 'fire', 'cyber', 'pixel']))
+        && (!('avatarShape' in data) || data.avatarShape == null || data.avatarShape == '' || (data.avatarShape is string && data.avatarShape in ['rounded', 'circle', 'hexagon', 'square']))
+        && (!('fontStyle' in data) || data.fontStyle == null || data.fontStyle == '' || (data.fontStyle is string && data.fontStyle in ['outfit', 'press-start', 'orbitron', 'cinzel', 'bangers', 'oswald', 'jetbrains', 'playfair']))
         && isOptionalString(data, 'customFontName', 64)
         && isOptionalString(data, 'bannerUrl', 350000)
-        && (!('bannerPreset' in data) || data.bannerPreset == null || (data.bannerPreset is string && data.bannerPreset in ['none', 'crimson-forge', 'nether-portal', 'emerald-craft', 'golden-arena', 'cyber-grid', 'midnight-aurora', 'sunset-drift']))
-        && (!('cardAnimation' in data) || data.cardAnimation == null || (data.cardAnimation is string && data.cardAnimation in ['none', 'aurora', 'particles', 'shimmer', 'matrix', 'starfield', 'pulse-border', 'cyber-scan', 'confetti']))
+        && (!('bannerPreset' in data) || data.bannerPreset == null || data.bannerPreset == '' || (data.bannerPreset is string && data.bannerPreset in ['none', 'crimson-forge', 'nether-portal', 'emerald-craft', 'golden-arena', 'cyber-grid', 'midnight-aurora', 'sunset-drift']))
+        && (!('cardAnimation' in data) || data.cardAnimation == null || data.cardAnimation == '' || (data.cardAnimation is string && data.cardAnimation in ['none', 'aurora', 'particles', 'shimmer', 'matrix', 'starfield', 'pulse-border', 'cyber-scan', 'confetti']))
         && isOptionalString(data, 'customAnimationUrl', 1024)
-        && (!('animationOpacity' in data) || data.animationOpacity == null || ((data.animationOpacity is int || data.animationOpacity is float) && data.animationOpacity >= 10 && data.animationOpacity <= 100))
-        && (!('nameEffect' in data) || data.nameEffect == null || (data.nameEffect is string && data.nameEffect in ['none', 'gradient', 'glow', 'outline', 'rainbow']))
+        && (!('animationOpacity' in data) || data.animationOpacity == null || ((data.animationOpacity is int || data.animationOpacity is float) && data.animationOpacity >= 0 && data.animationOpacity <= 100))
+        && (!('nameEffect' in data) || data.nameEffect == null || data.nameEffect == '' || (data.nameEffect is string && data.nameEffect in ['none', 'gradient', 'glow', 'outline', 'rainbow']))
         && isOptionalString(data, 'statusMood', 48)
         && isOptionalBool(data, 'showHandlePublic')
         && isOptionalBool(data, 'showGamePublic')
@@ -165,8 +180,8 @@ service cloud.firestore {
         && isOptionalString(data, 'registerNumber', 32)
         && (!('status' in data) || (data.status is string && data.status in ['approved', 'pending', 'rejected', 'suspended']))
         && (!('role' in data) || (data.role is string && data.role in ['member', 'admin']))
-        && (!('points' in data) || (data.points is int && data.points >= 0 && data.points <= 10000000))
-        && (!('streamsAttended' in data) || (data.streamsAttended is int && data.streamsAttended >= 0 && data.streamsAttended <= 100000))
+        && (!('points' in data) || ((data.points is int || data.points is float) && data.points >= 0 && data.points <= 10000000))
+        && (!('streamsAttended' in data) || ((data.streamsAttended is int || data.streamsAttended is float) && data.streamsAttended >= 0 && data.streamsAttended <= 100000))
         && isOptionalString(data, 'lastAttendedVideoId', 128)
         && (!('recentAttendanceDates' in data) || (
           data.recentAttendanceDates is list
@@ -201,8 +216,8 @@ service cloud.firestore {
         && isOptionalString(data, 'registerNumber', 32)
         && data.status is string && data.status in ['approved', 'pending', 'rejected', 'suspended']
         && data.role is string && data.role in ['member', 'admin']
-        && data.points is int && data.points >= 0 && data.points <= 10000000
-        && data.streamsAttended is int && data.streamsAttended >= 0 && data.streamsAttended <= 100000
+        && (data.points is int || data.points is float) && data.points >= 0 && data.points <= 10000000
+        && (data.streamsAttended is int || data.streamsAttended is float) && data.streamsAttended >= 0 && data.streamsAttended <= 100000
         && isOptionalString(data, 'lastAttendedVideoId', 128)
         && isValidProfileCustomizationFields(data)
         && isOptionalString(data, 'registeredAt', 64)
@@ -231,8 +246,8 @@ service cloud.firestore {
         && data.isPublic is bool && data.isPublic == true
         && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
         && isValidProfileCustomizationFields(data)
-        && data.points is int && data.points >= 0 && data.points <= 10000000
-        && data.streamsAttended is int && data.streamsAttended >= 0 && data.streamsAttended <= 100000
+        && (data.points is int || data.points is float) && data.points >= 0 && data.points <= 10000000
+        && (data.streamsAttended is int || data.streamsAttended is float) && data.streamsAttended >= 0 && data.streamsAttended <= 100000
         && isOptionalString(data, 'lastAttendedVideoId', 128)
         && data.recentAttendanceDates is list
         && data.recentAttendanceDates.size() <= 50
@@ -249,6 +264,27 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Validation Blueprint: Livestream Patch (for admin targeted updates, immune to legacy docs)
+    function isValidLivestreamPatch(data, videoId) {
+      return (!('videoId' in data) || (isValidId(data.videoId) && data.videoId == videoId))
+        && (!('isPublic' in data) || (data.isPublic is bool && data.isPublic == true))
+        && (!('title' in data) || (data.title is string && data.title.size() >= 1 && data.title.size() <= 200))
+        && isOptionalString(data, 'thumbnailUrl', 1024)
+        && isOptionalString(data, 'channelId', 128)
+        && (!('channelName' in data) || (data.channelName is string && data.channelName.size() >= 1 && data.channelName.size() <= 120))
+        && isOptionalString(data, 'channelLogo', 1024)
+        && (!('youtubeUrl' in data) || (data.youtubeUrl is string && data.youtubeUrl.size() >= 1 && data.youtubeUrl.size() <= 512))
+        && (!('startedAt' in data) || (data.startedAt is string && data.startedAt.size() >= 1 && data.startedAt.size() <= 64))
+        && isOptionalString(data, 'endedAt', 64)
+        && (!('status' in data) || (data.status is string && data.status in ['live', 'ended']))
+        && (!('attendanceOpen' in data) || (data.attendanceOpen is bool))
+        && (!('attendanceCount' in data) || ((data.attendanceCount is int || data.attendanceCount is float) && data.attendanceCount >= 0 && data.attendanceCount <= 1000000))
+        && isOptionalString(data, 'codeHash', 128)
+        && isOptionalString(data, 'codeHint', 32)
+        && (!('pointsPerAttendance' in data) || ((data.pointsPerAttendance is int || data.pointsPerAttendance is float) && data.pointsPerAttendance >= 1 && data.pointsPerAttendance <= 100))
+        && data.updatedAt is timestamp;
+    }
+
     // Validation Blueprint: Livestream
     function isValidLivestream(data, videoId) {
       return data.keys().hasAll([
@@ -262,25 +298,10 @@ service cloud.firestore {
           'attendanceOpen', 'attendanceCount', 'codeHash', 'codeHint',
           'pointsPerAttendance', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.videoId)
-        && data.videoId == videoId
-        && data.isPublic is bool && data.isPublic == true
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
-        && isOptionalString(data, 'thumbnailUrl', 1024)
-        && isOptionalString(data, 'channelId', 128)
-        && data.channelName is string && data.channelName.size() >= 1 && data.channelName.size() <= 120
-        && isOptionalString(data, 'channelLogo', 1024)
-        && data.youtubeUrl is string && data.youtubeUrl.size() >= 1 && data.youtubeUrl.size() <= 512
-        && data.startedAt is string && data.startedAt.size() >= 1 && data.startedAt.size() <= 64
-        && isOptionalString(data, 'endedAt', 64)
-        && data.status is string && data.status in ['live', 'ended']
-        && data.attendanceOpen is bool
-        && data.attendanceCount is int && data.attendanceCount >= 0 && data.attendanceCount <= 1000000
+        && isValidLivestreamPatch(data, videoId)
         && data.codeHash is string && data.codeHash.size() <= 128
         && data.codeHint is string && data.codeHint.size() <= 32
-        && data.pointsPerAttendance is int && data.pointsPerAttendance >= 1 && data.pointsPerAttendance <= 100
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.createdAt is timestamp;
     }
 
     // Validation Blueprint: AdminStreamCode
@@ -321,6 +342,17 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    // Validation Blueprint: CommunityNotice Patch
+    function isValidCommunityNoticePatch(data) {
+      return (!('isPublished' in data) || (data.isPublished is bool))
+        && (!('title' in data) || (data.title is string && data.title.size() >= 1 && data.title.size() <= 120))
+        && (!('category' in data) || (data.category is string && data.category in ['Event', 'Schedule', 'Giveaway', 'Update']))
+        && (!('body' in data) || (data.body is string && data.body.size() >= 1 && data.body.size() <= 500))
+        && isOptionalString(data, 'eventDate', 64)
+        && (!('isPinned' in data) || (data.isPinned is bool))
+        && data.updatedAt is timestamp;
+    }
+
     // Validation Blueprint: CommunityNotice
     function isValidCommunityNotice(data, noticeId) {
       return data.keys().hasAll([
@@ -334,13 +366,18 @@ service cloud.firestore {
         && isValidId(data.noticeId)
         && data.noticeId == noticeId
         && data.numericId is int && data.numericId >= 1
-        && data.isPublished is bool
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
-        && data.category is string && data.category in ['Event', 'Schedule', 'Giveaway', 'Update']
-        && data.body is string && data.body.size() >= 1 && data.body.size() <= 500
-        && isOptionalString(data, 'eventDate', 64)
-        && data.isPinned is bool
-        && data.createdAt is timestamp
+        && isValidCommunityNoticePatch(data)
+        && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: CommunityPoll Patch (supports both member votes and admin toggles on legacy docs)
+    function isValidCommunityPollPatch(data) {
+      return (!('isPublished' in data) || (data.isPublished is bool))
+        && (!('question' in data) || (data.question is string && data.question.size() >= 1 && data.question.size() <= 160))
+        && (!('options' in data) || (data.options is list && data.options.size() >= 2 && data.options.size() <= 6 && data.options[0] is string && data.options[0].size() >= 1 && data.options[0].size() <= 100))
+        && (!('optionCounts' in data) || (data.optionCounts is list && data.optionCounts.size() >= 2 && data.optionCounts.size() <= 6 && data.optionCounts[0] is int && data.optionCounts[0] >= 0))
+        && (!('totalVotes' in data) || (data.totalVotes is int && data.totalVotes >= 0 && data.totalVotes <= 1000000))
+        && (!('isOpen' in data) || (data.isOpen is bool))
         && data.updatedAt is timestamp;
     }
 
@@ -357,16 +394,9 @@ service cloud.firestore {
         && isValidId(data.pollId)
         && data.pollId == pollId
         && data.numericId is int && data.numericId >= 1
-        && data.isPublished is bool
-        && data.question is string && data.question.size() >= 1 && data.question.size() <= 160
-        && data.options is list && data.options.size() >= 2 && data.options.size() <= 6
-        && data.options[0] is string && data.options[0].size() >= 1 && data.options[0].size() <= 100
-        && data.optionCounts is list && data.optionCounts.size() == data.options.size()
-        && data.optionCounts[0] is int && data.optionCounts[0] >= 0
-        && data.totalVotes is int && data.totalVotes >= 0 && data.totalVotes <= 1000000
-        && data.isOpen is bool
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && isValidCommunityPollPatch(data)
+        && data.optionCounts.size() == data.options.size()
+        && data.createdAt is timestamp;
     }
 
     // Validation Blueprint: PollVote
@@ -376,6 +406,18 @@ service cloud.firestore {
         && isValidId(data.userId)
         && data.userId == userId
         && data.optionIndex is int && data.optionIndex >= 0 && data.optionIndex < 6
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: CustomBadge Patch
+    function isValidCustomBadgePatch(data) {
+      return (!('isActive' in data) || (data.isActive is bool))
+        && (!('title' in data) || (data.title is string && data.title.size() >= 1 && data.title.size() <= 60))
+        && (!('description' in data) || (data.description is string && data.description.size() >= 1 && data.description.size() <= 200))
+        && (!('tier' in data) || (data.tier is string && data.tier in ['bronze', 'silver', 'gold', 'crimson', 'emerald']))
+        && (!('icon' in data) || (data.icon is string && data.icon in ['crown', 'trophy', 'flame', 'award', 'zap', 'shield', 'star', 'heart', 'gem', 'sparkles']))
+        && isOptionalString(data, 'imageUrl', 160000)
+        && isOptionalBool(data, 'showBorder')
         && data.updatedAt is timestamp;
     }
 
@@ -391,15 +433,22 @@ service cloud.firestore {
         ])
         && isValidId(data.badgeId)
         && data.badgeId == badgeId
-        && data.isActive is bool
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 60
-        && data.description is string && data.description.size() >= 1 && data.description.size() <= 200
-        && data.tier is string && data.tier in ['bronze', 'silver', 'gold', 'crimson', 'emerald']
-        && data.icon is string && data.icon in ['crown', 'trophy', 'flame', 'award', 'zap', 'shield', 'star', 'heart', 'gem', 'sparkles']
-        && isOptionalString(data, 'imageUrl', 160000)
-        && isOptionalBool(data, 'showBorder')
+        && isValidCustomBadgePatch(data)
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120
-        && data.createdAt is timestamp
+        && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: UserBadgeAward Patch
+    function isValidUserBadgeAwardPatch(data) {
+      return (!('isPublic' in data) || (data.isPublic is bool && data.isPublic == true))
+        && (!('badgeTitle' in data) || (data.badgeTitle is string && data.badgeTitle.size() >= 1 && data.badgeTitle.size() <= 60))
+        && (!('badgeDescription' in data) || (data.badgeDescription is string && data.badgeDescription.size() >= 1 && data.badgeDescription.size() <= 200))
+        && (!('badgeTier' in data) || (data.badgeTier is string && data.badgeTier in ['bronze', 'silver', 'gold', 'crimson', 'emerald']))
+        && (!('badgeIcon' in data) || (data.badgeIcon is string && data.badgeIcon in ['crown', 'trophy', 'flame', 'award', 'zap', 'shield', 'star', 'heart', 'gem', 'sparkles']))
+        && isOptionalString(data, 'badgeImageUrl', 160000)
+        && isOptionalBool(data, 'badgeShowBorder')
+        && isOptionalString(data, 'note', 160)
+        && (!('awardedBy' in data) || (data.awardedBy is string && data.awardedBy.size() >= 1 && data.awardedBy.size() <= 120))
         && data.updatedAt is timestamp;
     }
 
@@ -418,17 +467,8 @@ service cloud.firestore {
         && isValidId(data.userId)
         && data.awardId == awardId
         && data.awardId == data.badgeId + '_' + data.userId
-        && data.isPublic is bool && data.isPublic == true
-        && data.badgeTitle is string && data.badgeTitle.size() >= 1 && data.badgeTitle.size() <= 60
-        && data.badgeDescription is string && data.badgeDescription.size() >= 1 && data.badgeDescription.size() <= 200
-        && data.badgeTier is string && data.badgeTier in ['bronze', 'silver', 'gold', 'crimson', 'emerald']
-        && data.badgeIcon is string && data.badgeIcon in ['crown', 'trophy', 'flame', 'award', 'zap', 'shield', 'star', 'heart', 'gem', 'sparkles']
-        && isOptionalString(data, 'badgeImageUrl', 160000)
-        && isOptionalBool(data, 'badgeShowBorder')
-        && isOptionalString(data, 'note', 160)
-        && data.awardedBy is string && data.awardedBy.size() >= 1 && data.awardedBy.size() <= 120
-        && data.awardedAt is timestamp
-        && data.updatedAt is timestamp;
+        && isValidUserBadgeAwardPatch(data)
+        && data.awardedAt is timestamp;
     }
 
     // Validation Blueprint: AppSettings
@@ -470,6 +510,13 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    // Validation Blueprint: AdminRecord Patch
+    function isValidAdminRecordPatch(data, userId) {
+      return (!('uid' in data) || (isValidId(data.uid) && data.uid == userId))
+        && (!('email' in data) || (data.email is string && data.email.size() >= 3 && data.email.size() <= 254))
+        && (!('grantedAt' in data) || (data.grantedAt is timestamp));
+    }
+
     // Validation Blueprint: AdminRecord
     function isValidAdminRecord(data, userId) {
       return data.keys().hasAll(['uid', 'email', 'grantedAt'])
@@ -502,20 +549,20 @@ service cloud.firestore {
       allow update: if isValidId(userId)
         && incoming().updatedAt == request.time
         && (
-          // Tier 2B: Owner Atomic Attendance Check-In Points Sync (replay-proof, immune to unrelated legacy fields)
+          // Tier 2B: Owner Atomic Attendance Check-In Points Sync (replay-proof, null-safe & immune to unrelated legacy fields)
           (
             isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'points', 'streamsAttended', 'lastAttendedVideoId', 'updatedAt'
             ])
             && isValidId(incoming().lastAttendedVideoId)
-            && incoming().points is int && incoming().points >= 0 && incoming().points <= 10000000
-            && incoming().streamsAttended is int && incoming().streamsAttended >= 1 && incoming().streamsAttended <= 100000
-            && incoming().streamsAttended == (('streamsAttended' in existing()) ? existing().streamsAttended : 0) + 1
+            && (incoming().points is int || incoming().points is float) && incoming().points >= 0 && incoming().points <= 10000000
+            && (incoming().streamsAttended is int || incoming().streamsAttended is float) && incoming().streamsAttended >= 1 && incoming().streamsAttended <= 100000
+            && incoming().streamsAttended == safeNum(existing(), 'streamsAttended', 0) + 1
             && hasMatchingNewAttendance(
               incoming().lastAttendedVideoId,
               userId,
-              ('points' in existing()) ? existing().points : 0,
+              safeNum(existing(), 'points', 0),
               incoming().points
             )
           )
@@ -542,8 +589,12 @@ service cloud.firestore {
             && isMatchingAuthEmail(incoming().email)
             && incoming().role == 'member'
             && incoming().status in ['approved', 'pending']
-            && incoming().points == 0
-            && incoming().streamsAttended == 0
+            && incoming().points == safeNum(existing(), 'points', 0)
+            && incoming().streamsAttended == safeNum(existing(), 'streamsAttended', 0)
+            && (
+              incoming().createdAt == request.time
+              || ('createdAt' in existing() && existing().createdAt is timestamp && incoming().createdAt == existing().createdAt)
+            )
           )
           // Tier 1A: Admin full validated update
           || (
@@ -551,7 +602,7 @@ service cloud.firestore {
             && isValidUserProfile(incoming(), userId)
             && (!('uid' in existing()) || incoming().uid == existing().uid)
             && (
-              (!('createdAt' in existing()) && incoming().createdAt == request.time)
+              ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && incoming().createdAt == request.time)
               || ('createdAt' in existing() && incoming().createdAt == existing().createdAt)
             )
           )
@@ -599,23 +650,23 @@ service cloud.firestore {
       allow update: if isValidId(userId)
         && incoming().updatedAt == request.time
         && (
-          // Owner Atomic Attendance Check-In Sync (replay-proof, immune to unrelated legacy fields)
+          // Owner Atomic Attendance Check-In Sync (replay-proof, null-safe & immune to unrelated legacy fields)
           (
             isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'points', 'streamsAttended', 'lastAttendedVideoId', 'recentAttendanceDates', 'updatedAt'
             ])
             && isValidId(incoming().lastAttendedVideoId)
-            && incoming().points is int && incoming().points >= 0 && incoming().points <= 10000000
-            && incoming().streamsAttended is int && incoming().streamsAttended >= 1 && incoming().streamsAttended <= 100000
-            && incoming().streamsAttended == (('streamsAttended' in existing()) ? existing().streamsAttended : 0) + 1
+            && (incoming().points is int || incoming().points is float) && incoming().points >= 0 && incoming().points <= 10000000
+            && (incoming().streamsAttended is int || incoming().streamsAttended is float) && incoming().streamsAttended >= 1 && incoming().streamsAttended <= 100000
+            && incoming().streamsAttended == safeNum(existing(), 'streamsAttended', 0) + 1
             && incoming().recentAttendanceDates is list
             && incoming().recentAttendanceDates.size() <= 50
             && (incoming().recentAttendanceDates.size() == 0 || (incoming().recentAttendanceDates[0] is string && incoming().recentAttendanceDates[0].size() <= 64))
             && hasMatchingNewAttendance(
               incoming().lastAttendedVideoId,
               userId,
-              ('points' in existing()) ? existing().points : 0,
+              safeNum(existing(), 'points', 0),
               incoming().points
             )
           )
@@ -676,7 +727,7 @@ service cloud.firestore {
         && (
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['nextSequence', 'updatedAt'])
-            && incoming().nextSequence == existing().nextSequence + 1
+            && incoming().nextSequence == safeNum(existing(), 'nextSequence', 0) + 1
           )
           || isAdmin()
         );
@@ -695,24 +746,39 @@ service cloud.firestore {
       allow update: if isValidId(videoId)
         && incoming().updatedAt == request.time
         && (
-          // Verified member atomic attendanceCount +1 increment on first-time check-in (immune to legacy fields)
+          // Verified member atomic attendanceCount +1 increment on first-time check-in (null-safe & immune to legacy fields)
           (
             isVerifiedUser()
             && existing().status == 'live'
             && existing().attendanceOpen == true
             && incoming().diff(existing()).affectedKeys().hasOnly(['attendanceCount', 'updatedAt'])
-            && incoming().attendanceCount is int
+            && (incoming().attendanceCount is int || incoming().attendanceCount is float)
             && incoming().attendanceCount >= 1
             && incoming().attendanceCount <= 1000000
-            && incoming().attendanceCount == (('attendanceCount' in existing()) ? existing().attendanceCount : 0) + 1
+            && incoming().attendanceCount == safeNum(existing(), 'attendanceCount', 0) + 1
             && !exists(/databases/$(database)/documents/attendance/$(videoId + '_' + request.auth.uid))
             && existsAfter(/databases/$(database)/documents/attendance/$(videoId + '_' + request.auth.uid))
           )
+          // Admin full validated update
           || (
             isAdmin()
             && isValidLivestream(incoming(), videoId)
-            && incoming().videoId == existing().videoId
-            && incoming().createdAt == existing().createdAt
+            && (!('videoId' in existing()) || incoming().videoId == existing().videoId)
+            && (
+              ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && incoming().createdAt == request.time)
+              || ('createdAt' in existing() && incoming().createdAt == existing().createdAt)
+            )
+          )
+          // Admin targeted livestream patch (immune to unrelated legacy fields)
+          || (
+            isAdmin()
+            && isValidLivestreamPatch(incoming(), videoId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'videoId', 'isPublic', 'title', 'thumbnailUrl', 'channelId', 'channelName',
+              'channelLogo', 'youtubeUrl', 'startedAt', 'endedAt', 'status',
+              'attendanceOpen', 'attendanceCount', 'codeHash', 'codeHint',
+              'pointsPerAttendance', 'updatedAt'
+            ])
           )
         );
       allow delete: if isValidId(videoId) && isAdmin();
@@ -729,7 +795,7 @@ service cloud.firestore {
       allow update: if isValidId(videoId)
         && isAdmin()
         && isValidAdminStreamCode(incoming(), videoId)
-        && incoming().videoId == existing().videoId
+        && (!('videoId' in existing()) || incoming().videoId == existing().videoId)
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(videoId) && isAdmin();
     }
@@ -737,7 +803,7 @@ service cloud.firestore {
     // 6. Attendance Records (Cryptographically verified against live stream codeHash)
     match /attendance/{recordId} {
       allow get: if isValidId(recordId) && (
-        (resource != null && isOwner(existing().userId))
+        (resource != null && 'userId' in existing() && isOwner(existing().userId))
         || (resource == null && isVerifiedUser() && recordId.matches('^.+_' + request.auth.uid + '$'))
         || isAdmin()
       );
@@ -769,10 +835,23 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isValidId(noticeId)
         && isAdmin()
-        && isValidCommunityNotice(incoming(), noticeId)
-        && incoming().noticeId == existing().noticeId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isValidCommunityNotice(incoming(), noticeId)
+            && (!('noticeId' in existing()) || incoming().noticeId == existing().noticeId)
+            && (
+              ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && incoming().createdAt == request.time)
+              || ('createdAt' in existing() && incoming().createdAt == existing().createdAt)
+            )
+          )
+          || (
+            isValidCommunityNoticePatch(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'isPublished', 'title', 'category', 'body', 'eventDate', 'isPinned', 'updatedAt'
+            ])
+          )
+        );
       allow delete: if isValidId(noticeId) && isAdmin();
     }
 
@@ -786,20 +865,41 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(pollId)
-        && isValidCommunityPoll(incoming(), pollId)
-        && incoming().pollId == existing().pollId
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
+          // Verified member atomic poll vote counter update (immune to unrelated legacy fields)
           (
             isVerifiedUser()
             && existing().isOpen == true
+            && isValidCommunityPollPatch(incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly(['optionCounts', 'totalVotes', 'updatedAt'])
-            && incoming().totalVotes >= existing().totalVotes
-            && incoming().totalVotes <= existing().totalVotes + 1
+            && incoming().optionCounts is list
+            && incoming().optionCounts.size() >= 2
+            && incoming().optionCounts.size() <= 6
+            && (!('options' in existing()) || !(existing().options is list) || incoming().optionCounts.size() == existing().options.size())
+            && incoming().totalVotes is int
+            && incoming().totalVotes >= safeNum(existing(), 'totalVotes', 0)
+            && incoming().totalVotes <= safeNum(existing(), 'totalVotes', 0) + 1
             && hasMatchingPollVote(pollId)
           )
-          || isAdmin()
+          // Admin full validated update
+          || (
+            isAdmin()
+            && isValidCommunityPoll(incoming(), pollId)
+            && (!('pollId' in existing()) || incoming().pollId == existing().pollId)
+            && (
+              ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && incoming().createdAt == request.time)
+              || ('createdAt' in existing() && incoming().createdAt == existing().createdAt)
+            )
+          )
+          // Admin targeted poll patch (immune to unrelated legacy fields)
+          || (
+            isAdmin()
+            && isValidCommunityPollPatch(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'isPublished', 'question', 'options', 'optionCounts', 'totalVotes', 'isOpen', 'updatedAt'
+            ])
+          )
         );
       allow delete: if isValidId(pollId) && isAdmin();
 
@@ -816,7 +916,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isOwner(userId)
           && isValidPollVote(incoming(), userId)
-          && incoming().userId == existing().userId
+          && (!('userId' in existing()) || incoming().userId == existing().userId)
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['optionIndex', 'updatedAt'])
           && isPollOpenWithValidOption(pollId, incoming().optionIndex);
@@ -834,17 +934,30 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isAdmin();
       allow update: if isValidId(badgeId)
-        && isValidCustomBadge(incoming(), badgeId)
-        && incoming().badgeId == existing().badgeId
-        && incoming().createdAt == existing().createdAt
+        && isAdmin()
         && incoming().updatedAt == request.time
-        && isAdmin();
+        && (
+          (
+            isValidCustomBadge(incoming(), badgeId)
+            && (!('badgeId' in existing()) || incoming().badgeId == existing().badgeId)
+            && (
+              ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && incoming().createdAt == request.time)
+              || ('createdAt' in existing() && incoming().createdAt == existing().createdAt)
+            )
+          )
+          || (
+            isValidCustomBadgePatch(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'isActive', 'title', 'description', 'tier', 'icon', 'imageUrl', 'showBorder', 'updatedAt'
+            ])
+          )
+        );
       allow delete: if isValidId(badgeId) && isAdmin();
     }
 
     // 9B. User Badge Awards (Strictly Admin awarded/revoked; public display on Leaderboard/Roster/Dashboard)
     match /user_badges/{awardId} {
-      allow get: if isValidId(awardId) && ((resource != null && (existing().isPublic == true || isOwner(existing().userId))) || isAdmin());
+      allow get: if isValidId(awardId) && ((resource != null && (existing().isPublic == true || ('userId' in existing() && isOwner(existing().userId)))) || isAdmin());
       allow list: if resource.data.isPublic == true || (isVerifiedUser() && resource.data.userId == request.auth.uid) || isAdmin();
       allow create: if isValidId(awardId)
         && isValidUserBadgeAward(incoming(), awardId)
@@ -854,13 +967,27 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/custom_badges/$(incoming().badgeId))
         && exists(/databases/$(database)/documents/user_profiles/$(incoming().userId));
       allow update: if isValidId(awardId)
-        && isValidUserBadgeAward(incoming(), awardId)
-        && incoming().awardId == existing().awardId
-        && incoming().badgeId == existing().badgeId
-        && incoming().userId == existing().userId
-        && incoming().awardedAt == existing().awardedAt
+        && isAdmin()
         && incoming().updatedAt == request.time
-        && isAdmin();
+        && (
+          (
+            isValidUserBadgeAward(incoming(), awardId)
+            && (!('awardId' in existing()) || incoming().awardId == existing().awardId)
+            && (!('badgeId' in existing()) || incoming().badgeId == existing().badgeId)
+            && (!('userId' in existing()) || incoming().userId == existing().userId)
+            && (
+              ((!('awardedAt' in existing()) || !(existing().awardedAt is timestamp)) && incoming().awardedAt == request.time)
+              || ('awardedAt' in existing() && incoming().awardedAt == existing().awardedAt)
+            )
+          )
+          || (
+            isValidUserBadgeAwardPatch(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'isPublic', 'badgeTitle', 'badgeDescription', 'badgeTier', 'badgeIcon',
+              'badgeImageUrl', 'badgeShowBorder', 'note', 'awardedBy', 'updatedAt'
+            ])
+          )
+        );
       allow delete: if isValidId(awardId) && isAdmin();
     }
 
@@ -903,10 +1030,18 @@ service cloud.firestore {
         && incoming().grantedAt == request.time;
       allow update: if isValidId(userId)
         && isAdmin()
-        && isValidAdminRecord(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().grantedAt == existing().grantedAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['email']);
+        && (
+          (
+            isValidAdminRecord(incoming(), userId)
+            && (!('uid' in existing()) || incoming().uid == existing().uid)
+            && (!('grantedAt' in existing()) || incoming().grantedAt == existing().grantedAt)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['email'])
+          )
+          || (
+            isValidAdminRecordPatch(incoming(), userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'email', 'grantedAt'])
+          )
+        );
       allow delete: if isValidId(userId) && isAdmin();
     }
 

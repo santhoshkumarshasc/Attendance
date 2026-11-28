@@ -5,7 +5,7 @@ import { apiRequest, downloadAuthenticatedCsv } from '../lib/api';
 import type { AttendanceRecord } from '../types/app';
 
 export function HistoryView() {
-  const { user, loading: authLoading, signInWithGoogle, authBusy } = useAuth();
+  const { user, firebaseUser, loading: authLoading, signInWithGoogle, authBusy } = useAuth();
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -24,7 +24,7 @@ export function HistoryView() {
   }, [search, fromDate, toDate, sort]);
 
   useEffect(() => {
-    if (!user) {
+    if (!user || !firebaseUser) {
       setLoading(false);
       return;
     }
@@ -35,7 +35,7 @@ export function HistoryView() {
       .then((res) => setRecords(res.records))
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [user, buildQuery]);
+  }, [user, firebaseUser?.uid, buildQuery]);
 
   const handleDownloadReport = async () => {
     setDownloading(true);

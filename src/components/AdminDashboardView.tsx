@@ -72,7 +72,7 @@ export function AdminDashboardView({
 }: {
   onRefreshGlobalLive: () => Promise<void>;
 }) {
-  const { user } = useAuth();
+  const { user, firebaseUser } = useAuth();
   const [tab, setTab] = useState<AdminTab>('overview');
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
   const [users, setUsers] = useState<AppUser[]>([]);
@@ -203,14 +203,14 @@ export function AdminDashboardView({
   }, []);
 
   useEffect(() => {
-    if (!user || user.role !== 'admin') return;
+    if (!user || !firebaseUser || user.role !== 'admin') return;
     void loadOverview().catch(() => {});
     void loadLivestreams().catch(() => {});
     void loadUsers().catch(() => {});
-  }, [user, loadOverview, loadLivestreams, loadUsers]);
+  }, [user, firebaseUser?.uid, loadOverview, loadLivestreams, loadUsers]);
 
   useEffect(() => {
-    if (!user || user.role !== 'admin') return;
+    if (!user || !firebaseUser || user.role !== 'admin') return;
     if (tab === 'users') void loadUsers().catch(() => {});
     if (tab === 'attendance') {
       void loadAttendance().catch(() => {});
@@ -223,10 +223,10 @@ export function AdminDashboardView({
       void loadUsers().catch(() => {});
     }
     if (tab === 'settings') void loadAuditAndSettings().catch(() => {});
-  }, [tab, user, loadUsers, loadAttendance, loadLivestreams, loadCommunityHub, loadCustomBadges, loadAuditAndSettings]);
+  }, [tab, user, firebaseUser?.uid, loadUsers, loadAttendance, loadLivestreams, loadCommunityHub, loadCustomBadges, loadAuditAndSettings]);
 
   useEffect(() => {
-    if (!user || user.role !== 'admin' || tab !== 'livestreams') return;
+    if (!user || !firebaseUser || user.role !== 'admin' || tab !== 'livestreams') return;
     let cancelled = false;
     const runAutoDetect = async () => {
       setSyncingYouTube(true);

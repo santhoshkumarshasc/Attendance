@@ -588,11 +588,19 @@ async function getOrCreateCurrentUserInternal(
         : buildSafeFullName(current.displayName, email);
     const photoUrl =
       typeof existingData?.photoUrl === 'string' && existingData.photoUrl.trim()
-        ? existingData.photoUrl.trim().slice(0, 160000)
+        ? existingData.photoUrl.trim().slice(0, 250000)
         : (current.photoURL || '').trim().slice(0, 1024);
 
     const role: UserRole = adminStatus ? 'admin' : 'member';
     const status: UserStatus = adminStatus || settings.autoApproveRegistrations ? 'approved' : 'pending';
+    const preservedPoints =
+      typeof existingData?.points === 'number' && existingData.points >= 0
+        ? Math.min(10_000_000, Math.trunc(existingData.points))
+        : 0;
+    const preservedStreams =
+      typeof existingData?.streamsAttended === 'number' && existingData.streamsAttended >= 0
+        ? Math.min(100_000, Math.trunc(existingData.streamsAttended))
+        : 0;
 
     const profilePayload = {
       uid,
@@ -603,8 +611,8 @@ async function getOrCreateCurrentUserInternal(
       registerNumber,
       status,
       role,
-      points: 0,
-      streamsAttended: 0,
+      points: preservedPoints,
+      streamsAttended: preservedStreams,
       lastAttendedVideoId: '',
       bio: '',
       gamingHandle: '',
@@ -623,7 +631,8 @@ async function getOrCreateCurrentUserInternal(
       youtubeChannelUrl: '',
       youtubeSubscriberCount: 0,
       registeredAt: nowIso,
-      createdAt: existingData?.createdAt || serverTimestamp(),
+      createdAt:
+        existingData?.createdAt instanceof Timestamp ? existingData.createdAt : serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
 
@@ -645,8 +654,8 @@ async function getOrCreateCurrentUserInternal(
       youtubeChannelAvatar: '',
       youtubeChannelUrl: '',
       youtubeSubscriberCount: 0,
-      points: 0,
-      streamsAttended: 0,
+      points: preservedPoints,
+      streamsAttended: preservedStreams,
       lastAttendedVideoId: '',
       recentAttendanceDates: [] as string[],
       status,
@@ -654,17 +663,11 @@ async function getOrCreateCurrentUserInternal(
     };
 
     try {
-      const existingPublic = await getDoc(publicRef).catch(() => null);
-      const batch = writeBatch(db);
       if (snap.exists()) {
-        batch.update(profileRef, profilePayload);
+        await updateDoc(profileRef, profilePayload);
       } else {
-        batch.set(profileRef, profilePayload);
+        await setDoc(profileRef, profilePayload);
       }
-      if (!existingPublic?.exists()) {
-        batch.set(publicRef, publicPayload);
-      }
-      await batch.commit();
     } catch (err) {
       // If another tab/listener created the user_profiles document concurrently, read & return it cleanly
       const concurrentSnap = await getDoc(profileRef).catch(() => null);
@@ -672,6 +675,15 @@ async function getOrCreateCurrentUserInternal(
         return mapUserDocToAppUser(uid, concurrentSnap.data());
       }
       handleFirestoreError(err, OperationType.WRITE, `user_profiles/${uid}`);
+    }
+
+    try {
+      const existingPublic = await getDoc(publicRef).catch(() => null);
+      if (!existingPublic?.exists()) {
+        await setDoc(publicRef, publicPayload);
+      }
+    } catch {
+      // Non-fatal: primary user_profiles document is ready; public roster sync self-heals on next read
     }
 
     const fresh = await getDoc(profileRef);
@@ -687,7 +699,7 @@ async function getOrCreateCurrentUserInternal(
         memberId: uid,
         isPublic: true,
         fullName: clampString(data.fullName, 120) || buildSafeFullName(current.displayName, email),
-        photoUrl: clampString(data.photoUrl, 160000),
+        photoUrl: clampString(data.photoUrl, 250000),
         gamingHandle: data.showHandlePublic === false ? '' : clampString(data.gamingHandle, 64),
         favoriteGame: data.showGamePublic === false ? '' : clampString(data.favoriteGame, 80),
         squadTag: clampString(data.squadTag, 32),
@@ -698,7 +710,7 @@ async function getOrCreateCurrentUserInternal(
         avatarShape: sanitizeAvatarShape(data.avatarShape),
         fontStyle: sanitizeFontStyle(data.fontStyle),
         customFontName: sanitizeCustomFontName(data.customFontName),
-        bannerUrl: sanitizeExternalUrl(data.bannerUrl, 220000),
+        bannerUrl: sanitizeExternalUrl(data.bannerUrl, 350000),
         bannerPreset: sanitizeBannerPreset(data.bannerPreset),
         cardAnimation: sanitizeCardAnimation(data.cardAnimation),
         customAnimationUrl: sanitizeExternalUrl(data.customAnimationUrl, 1024),
@@ -1006,7 +1018,7 @@ export async function linkYouTubeChannelInFirestore(channelInput: string): Promi
 
   const nextPhotoUrl = resolved.avatarSynced
     ? resolved.avatar
-    : clampString(existingUser.photoUrl || resolved.avatar, 160000);
+    : clampString(existingUser.photoUrl || resolved.avatar, 250000);
 
   const syncedFields = {
     fullName: resolved.channelTitle,
@@ -1020,18 +1032,20 @@ export async function linkYouTubeChannelInFirestore(channelInput: string): Promi
     updatedAt: serverTimestamp(),
   };
 
-  const publicRef = doc(db, 'public_profiles', uid);
-  const publicSnap = await getDoc(publicRef).catch(() => null);
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'user_profiles', uid), syncedFields);
-  if (publicSnap?.exists()) {
-    batch.update(publicRef, syncedFields);
-  }
-
   try {
-    await batch.commit();
+    await updateDoc(doc(db, 'user_profiles', uid), syncedFields);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `user_profiles/${uid}`);
+  }
+
+  const publicRef = doc(db, 'public_profiles', uid);
+  const publicSnap = await getDoc(publicRef).catch(() => null);
+  if (publicSnap?.exists()) {
+    try {
+      await updateDoc(publicRef, syncedFields);
+    } catch {
+      // Non-fatal: private profile YouTube link succeeded; public roster sync self-heals
+    }
   }
 
   const refreshed = await getOrCreateCurrentUser();
@@ -1075,7 +1089,7 @@ export async function syncLinkedYouTubeProfileInFirestore(): Promise<{
 
   const nextPhotoUrl = resolved.avatarSynced
     ? resolved.avatar
-    : clampString(existingUser.photoUrl || resolved.avatar, 160000);
+    : clampString(existingUser.photoUrl || resolved.avatar, 250000);
 
   // Keep youtubeChannelId / youtubeChannelHandle / youtubeChannelUrl strictly unchanged (locked)
   const syncPatch = {
@@ -1086,18 +1100,20 @@ export async function syncLinkedYouTubeProfileInFirestore(): Promise<{
     updatedAt: serverTimestamp(),
   };
 
-  const publicRef = doc(db, 'public_profiles', uid);
-  const publicSnap = await getDoc(publicRef).catch(() => null);
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'user_profiles', uid), syncPatch);
-  if (publicSnap?.exists()) {
-    batch.update(publicRef, syncPatch);
-  }
-
   try {
-    await batch.commit();
+    await updateDoc(doc(db, 'user_profiles', uid), syncPatch);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `user_profiles/${uid}`);
+  }
+
+  const publicRef = doc(db, 'public_profiles', uid);
+  const publicSnap = await getDoc(publicRef).catch(() => null);
+  if (publicSnap?.exists()) {
+    try {
+      await updateDoc(publicRef, syncPatch);
+    } catch {
+      // Non-fatal: private profile YouTube sync succeeded
+    }
   }
 
   const refreshed = await getOrCreateCurrentUser();
@@ -1556,7 +1572,7 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
         memberId: uid,
         isPublic: true,
         fullName: clampString(userObj.fullName || current.displayName || 'Viewer', 120) || 'Viewer',
-        photoUrl: clampString(userObj.photoUrl || current.photoURL || '', 160000),
+        photoUrl: clampString(userObj.photoUrl || current.photoURL || '', 250000),
         gamingHandle: userObj.showHandlePublic === false ? '' : clampString(userObj.gamingHandle || '', 64),
         favoriteGame: userObj.showGamePublic === false ? '' : clampString(userObj.favoriteGame || '', 80),
         squadTag: clampString(userObj.squadTag || '', 32),
@@ -1617,9 +1633,11 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
   if (hasPublicDoc) {
     const pData = publicSnap?.exists() ? publicSnap.data() : {};
     const existingRecentDates: string[] = Array.isArray(pData.recentAttendanceDates)
-      ? pData.recentAttendanceDates.filter((x: unknown) => typeof x === 'string')
+      ? pData.recentAttendanceDates
+          .filter((x: unknown): x is string => typeof x === 'string' && x.length > 0)
+          .map((x: string) => x.slice(0, 64))
       : [];
-    const nextRecentDates = [...existingRecentDates, nowIso].slice(-50);
+    const nextRecentDates = [...existingRecentDates, nowIso.slice(0, 64)].slice(-50);
 
     batch.update(publicRef, {
       points: increment(awardedPoints),
@@ -2270,14 +2288,18 @@ export async function adminUpdateUser(
 
   const batch = writeBatch(db);
   batch.update(userRef, profileUpdates);
-  if (pubSnap.exists()) {
+  if (pubSnap.exists() && Object.keys(publicUpdates).length > 1) {
     batch.update(publicRef, publicUpdates);
   }
 
   if (patch.role === 'admin') {
     const adminEmail = String(existing.email || 'admin@sodacrafttamil.local').slice(0, 254);
     if (adminSnap?.exists()) {
-      batch.update(doc(db, 'admins', userId), { email: adminEmail });
+      const existingAdmin = adminSnap.data();
+      const adminPatch: Record<string, unknown> = { email: adminEmail };
+      if (!existingAdmin.uid) adminPatch.uid = userId;
+      if (!(existingAdmin.grantedAt instanceof Timestamp)) adminPatch.grantedAt = serverTimestamp();
+      batch.update(doc(db, 'admins', userId), adminPatch);
     } else {
       batch.set(doc(db, 'admins', userId), {
         uid: userId,
@@ -2839,21 +2861,28 @@ export async function adminCreateNotice(input: {
   isPinned: boolean;
 }): Promise<{ ok: boolean }> {
   await requireAdminActor();
+  const title = clampString(input.title, 120);
+  const body = clampString(input.body, 500);
+  if (!title || !body) {
+    throw new Error('Notice title and message are required.');
+  }
+  const validCategories: CommunityNotice['category'][] = ['Event', 'Schedule', 'Giveaway', 'Update'];
+  const category = validCategories.includes(input.category) ? input.category : 'Update';
   const numericId = Date.now();
   const noticeId = `notice_${numericId}`;
   await setDoc(doc(db, 'community_notices', noticeId), {
     noticeId,
     numericId,
     isPublished: true,
-    title: clampString(input.title, 120),
-    category: input.category,
-    body: clampString(input.body, 500),
+    title,
+    category,
+    body,
     eventDate: clampString(input.eventDate || '', 64),
     isPinned: Boolean(input.isPinned),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
-  await writeAuditLog('CREATE_NOTICE', 'notice', noticeId, `Published notice "${input.title}"`);
+  await writeAuditLog('CREATE_NOTICE', 'notice', noticeId, `Published notice "${title}"`);
   return { ok: true };
 }
 
@@ -2882,6 +2911,10 @@ export async function adminClearNotices(): Promise<{ deletedCount: number }> {
 
 export async function adminCreatePoll(input: { question: string; options: string[] }): Promise<{ ok: boolean }> {
   await requireAdminActor();
+  const question = clampString(input.question, 160);
+  if (!question) {
+    throw new Error('Poll question is required.');
+  }
   const cleanOptions = input.options.map((o) => clampString(o, 100)).filter(Boolean).slice(0, 6);
   if (cleanOptions.length < 2) {
     throw new Error('Provide at least 2 poll options.');
@@ -2892,7 +2925,7 @@ export async function adminCreatePoll(input: { question: string; options: string
     pollId,
     numericId,
     isPublished: true,
-    question: clampString(input.question, 160),
+    question,
     options: cleanOptions,
     optionCounts: cleanOptions.map(() => 0),
     totalVotes: 0,
@@ -2900,7 +2933,7 @@ export async function adminCreatePoll(input: { question: string; options: string
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
-  await writeAuditLog('CREATE_POLL', 'poll', pollId, `Published poll "${input.question}"`);
+  await writeAuditLog('CREATE_POLL', 'poll', pollId, `Published poll "${question}"`);
   return { ok: true };
 }
 

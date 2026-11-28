@@ -187,7 +187,7 @@ export function DashboardView({
   }, []);
 
   const loadDashboard = () => {
-    if (!user) {
+    if (!user || !firebaseUser) {
       setLoading(false);
       return;
     }
@@ -200,7 +200,7 @@ export function DashboardView({
 
   useEffect(() => {
     loadDashboard();
-  }, [user]);
+  }, [user, firebaseUser?.uid]);
 
   const openCustomizer = () => {
     const current = user || data?.user;

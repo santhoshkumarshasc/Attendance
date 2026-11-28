@@ -36,6 +36,7 @@ function AppShell({
     popupBlocked,
     clearAuthError,
     user,
+    firebaseUser,
     loading: authLoading,
     authBusy,
     signInWithGoogle,
@@ -43,7 +44,7 @@ function AppShell({
   } = useAuth();
 
   useEffect(() => {
-    if (!user || user.role !== 'admin') return;
+    if (!user || !firebaseUser || user.role !== 'admin') return;
     let cancelled = false;
     const syncYouTube = async () => {
       try {
@@ -66,7 +67,7 @@ function AppShell({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [user?.id, user?.role, onRefreshLive]);
+  }, [user?.id, user?.role, firebaseUser?.uid, onRefreshLive]);
 
   const handleProfileNav = () => {
     if (!user) {

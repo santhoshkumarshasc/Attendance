@@ -284,8 +284,10 @@ export async function apiRequest<T>(
 
 export async function downloadAuthenticatedCsv(url: string, filename: string): Promise<void> {
   const { path, params } = parseUrl(url);
+  await auth.authStateReady();
 
-  if (path === '/api/attendance/history') {
+  try {
+    if (path === '/api/attendance/history') {
     const res = await getFilteredAttendanceHistory({
       search: params.get('search') || undefined,
       from: params.get('from') || undefined,
@@ -351,7 +353,11 @@ export async function downloadAuthenticatedCsv(url: string, filename: string): P
     return;
   }
 
-  throw new Error('Unknown CSV export endpoint.');
+    throw new Error('Unknown CSV export endpoint.');
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw new ApiError(formatUserFriendlyError(err, 'Unable to export CSV right now.'), 400);
+  }
 }
 
 export async function uploadLocalImage(file: File): Promise<string> {

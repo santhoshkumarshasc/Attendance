@@ -34,7 +34,7 @@ export function LiveAttendanceView({
   onRefreshLive,
   onNavigate,
 }: LiveAttendanceViewProps) {
-  const { user, signInWithGoogle, authBusy, refreshProfile } = useAuth();
+  const { user, firebaseUser, signInWithGoogle, authBusy, refreshProfile } = useAuth();
   const [code, setCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -64,17 +64,17 @@ export function LiveAttendanceView({
   }, []);
 
   useEffect(() => {
-    if (!user || !isLive || !liveStream?.videoId) {
+    if (!firebaseUser || !user || !isLive || !liveStream?.videoId) {
       setAlreadyMarked(false);
       return;
     }
     const unsubscribe = subscribeToUserAttendanceForStream(
-      user.id,
+      firebaseUser.uid,
       liveStream.videoId,
       (marked) => setAlreadyMarked(marked)
     );
     return () => unsubscribe();
-  }, [user?.id, isLive, liveStream?.videoId]);
+  }, [firebaseUser?.uid, user?.id, isLive, liveStream?.videoId]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
