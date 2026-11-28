@@ -106,7 +106,7 @@ export function LeaderboardView() {
       debounceTimer = window.setTimeout(() => {
         debounceTimer = null;
         fetchBoard(false);
-      }, 250);
+      }, 50);
     });
     return () => {
       active = false;

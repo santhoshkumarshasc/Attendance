@@ -454,9 +454,116 @@ interface CachedLiveStreamDoc {
   pointsPerAttendance: number;
 }
 
+interface CachedRawDoc {
+  id: string;
+  data: Record<string, any>;
+}
+
+let cachedCurrentUser: { uid: string; user: AppUser; fetchedAt: number } | null = null;
 let cachedPublicStreams: { items: CachedLiveStreamDoc[]; fetchedAt: number } | null = null;
 let cachedPublicMemberCount: { count: number; fetchedAt: number } | null = null;
 let cachedYouTubeDetection: { data: YouTubeDetectionResult | null; fetchedAt: number } | null = null;
+let cachedPublicProfiles: { docs: CachedRawDoc[]; fetchedAt: number } | null = null;
+let cachedPublicNotices: { docs: CachedRawDoc[]; fetchedAt: number } | null = null;
+let cachedPublicPolls: { docs: CachedRawDoc[]; fetchedAt: number } | null = null;
+let cachedPublicAwards: { map: Map<string, UserBadgeAward[]>; fetchedAt: number } | null = null;
+let cachedUserPollVotes: { uid: string; votes: Map<string, number>; fetchedAt: number } | null = null;
+let publicProfilesListenerCount = 0;
+let communityListenerCount = 0;
+
+const PUBLIC_COLLECTION_CACHE_TTL_MS = 10_000;
+const PUBLIC_AWARDS_CACHE_TTL_MS = 12_000;
+const USER_POLL_VOTES_TTL_MS = 15_000;
+
+export function clearClientSessionCaches(): void {
+  cachedCurrentUser = null;
+  cachedUserPollVotes = null;
+}
+
+function setCachedCurrentUser(user: AppUser | null): void {
+  if (!user) {
+    cachedCurrentUser = null;
+    return;
+  }
+  cachedCurrentUser = { uid: user.id, user, fetchedAt: Date.now() };
+}
+
+function patchCachedPublicProfile(uid: string, patch: Record<string, any>): void {
+  if (!cachedPublicProfiles) return;
+  let found = false;
+  const nextDocs = cachedPublicProfiles.docs.map((item) => {
+    if (item.id !== uid) return item;
+    found = true;
+    return { id: item.id, data: { ...item.data, ...patch } };
+  });
+  if (found) {
+    cachedPublicProfiles = { docs: nextDocs, fetchedAt: Date.now() };
+  }
+}
+
+function invalidatePublicAwardsCache(): void {
+  cachedPublicAwards = null;
+}
+
+async function getCachedOrFetchPublicProfiles(): Promise<CachedRawDoc[]> {
+  if (
+    cachedPublicProfiles &&
+    (publicProfilesListenerCount > 0 ||
+      Date.now() - cachedPublicProfiles.fetchedAt < PUBLIC_COLLECTION_CACHE_TTL_MS)
+  ) {
+    return cachedPublicProfiles.docs;
+  }
+  try {
+    const snap = await getDocs(query(collection(db, 'public_profiles'), where('isPublic', '==', true)));
+    const docs = snap.docs.map((d) => ({ id: d.id, data: d.data() }));
+    const now = Date.now();
+    cachedPublicProfiles = { docs, fetchedAt: now };
+    cachedPublicMemberCount = { count: docs.length, fetchedAt: now };
+    return docs;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'public_profiles');
+  }
+}
+
+async function getCachedOrFetchPublicNotices(): Promise<CachedRawDoc[]> {
+  if (
+    cachedPublicNotices &&
+    (communityListenerCount > 0 ||
+      Date.now() - cachedPublicNotices.fetchedAt < PUBLIC_COLLECTION_CACHE_TTL_MS)
+  ) {
+    return cachedPublicNotices.docs;
+  }
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'community_notices'), where('isPublished', '==', true))
+    );
+    const docs = snap.docs.map((d) => ({ id: d.id, data: d.data() }));
+    cachedPublicNotices = { docs, fetchedAt: Date.now() };
+    return docs;
+  } catch {
+    return cachedPublicNotices?.docs || [];
+  }
+}
+
+async function getCachedOrFetchPublicPolls(): Promise<CachedRawDoc[]> {
+  if (
+    cachedPublicPolls &&
+    (communityListenerCount > 0 ||
+      Date.now() - cachedPublicPolls.fetchedAt < PUBLIC_COLLECTION_CACHE_TTL_MS)
+  ) {
+    return cachedPublicPolls.docs;
+  }
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'community_polls'), where('isPublished', '==', true))
+    );
+    const docs = snap.docs.map((d) => ({ id: d.id, data: d.data() }));
+    cachedPublicPolls = { docs, fetchedAt: Date.now() };
+    return docs;
+  } catch {
+    return cachedPublicPolls?.docs || [];
+  }
+}
 
 function invalidateSettingsCache() {
   cachedGeneralSettings = null;
@@ -672,7 +779,9 @@ async function getOrCreateCurrentUserInternal(
       // If another tab/listener created the user_profiles document concurrently, read & return it cleanly
       const concurrentSnap = await getDoc(profileRef).catch(() => null);
       if (concurrentSnap?.exists() && 'status' in concurrentSnap.data()) {
-        return mapUserDocToAppUser(uid, concurrentSnap.data());
+        const mappedConcurrent = mapUserDocToAppUser(uid, concurrentSnap.data());
+        setCachedCurrentUser(mappedConcurrent);
+        return mappedConcurrent;
       }
       handleFirestoreError(err, OperationType.WRITE, `user_profiles/${uid}`);
     }
@@ -686,8 +795,9 @@ async function getOrCreateCurrentUserInternal(
       // Non-fatal: primary user_profiles document is ready; public roster sync self-heals on next read
     }
 
-    const fresh = await getDoc(profileRef);
-    return mapUserDocToAppUser(uid, fresh.data() || profilePayload);
+    const createdUser = mapUserDocToAppUser(uid, profilePayload);
+    setCachedCurrentUser(createdUser);
+    return createdUser;
   }
 
   // Ensure public_profiles doc exists for existing users too
@@ -713,14 +823,14 @@ async function getOrCreateCurrentUserInternal(
         bannerUrl: sanitizeExternalUrl(data.bannerUrl, 350000),
         bannerPreset: sanitizeBannerPreset(data.bannerPreset),
         cardAnimation: sanitizeCardAnimation(data.cardAnimation),
-        customAnimationUrl: sanitizeExternalUrl(data.customAnimationUrl, 1024),
+        customAnimationUrl: sanitizeExternalUrl(data.customAnimationUrl, 2048),
         animationOpacity: sanitizeAnimationOpacity(data.animationOpacity),
         nameEffect: sanitizeNameEffect(data.nameEffect),
         statusMood: clampString(data.statusMood, 48),
         youtubeChannelId: clampString(data.youtubeChannelId, 128),
         youtubeChannelTitle: clampString(data.youtubeChannelTitle, 120),
         youtubeChannelHandle: clampString(data.youtubeChannelHandle, 80),
-        youtubeChannelAvatar: clampString(data.youtubeChannelAvatar, 1024),
+        youtubeChannelAvatar: clampString(data.youtubeChannelAvatar, 2048),
         youtubeChannelUrl: clampString(data.youtubeChannelUrl, 512),
         youtubeSubscriberCount:
           typeof data.youtubeSubscriberCount === 'number' && data.youtubeSubscriberCount >= 0
@@ -741,7 +851,9 @@ async function getOrCreateCurrentUserInternal(
     }
   }
 
-  return mapUserDocToAppUser(uid, data);
+  const mapped = mapUserDocToAppUser(uid, data);
+  setCachedCurrentUser(mapped);
+  return mapped;
 }
 
 export async function updateCurrentUserProfile(input: ProfileCustomizationPayload): Promise<{ user: AppUser; message: string }> {
@@ -767,22 +879,15 @@ export async function updateCurrentUserProfile(input: ProfileCustomizationPayloa
   const bannerUrl = sanitizeExternalUrl(input.bannerUrl, 350000);
   const bannerPreset = sanitizeBannerPreset(input.bannerPreset);
   const cardAnimation = sanitizeCardAnimation(input.cardAnimation);
-  const customAnimationUrl = sanitizeExternalUrl(input.customAnimationUrl, 1024);
+  const customAnimationUrl = sanitizeExternalUrl(input.customAnimationUrl, 2048);
   const animationOpacity = Math.trunc(sanitizeAnimationOpacity(input.animationOpacity));
   const nameEffect = sanitizeNameEffect(input.nameEffect);
   const statusMood = clampString(input.statusMood, 48);
+  const showHandlePublic = Boolean(input.showHandlePublic);
+  const showGamePublic = Boolean(input.showGamePublic);
 
   const profileRef = doc(db, 'user_profiles', uid);
   const publicRef = doc(db, 'public_profiles', uid);
-
-  // Guarantee the user's profile doc exists before applying partial updates
-  const [profileSnap, publicSnap] = await Promise.all([
-    getDoc(profileRef).catch(() => null),
-    getDoc(publicRef).catch(() => null),
-  ]);
-  if (!profileSnap || !profileSnap.exists()) {
-    await getOrCreateCurrentUser();
-  }
 
   const privatePatch = {
     fullName,
@@ -805,16 +910,16 @@ export async function updateCurrentUserProfile(input: ProfileCustomizationPayloa
     animationOpacity,
     nameEffect,
     statusMood,
-    showHandlePublic: Boolean(input.showHandlePublic),
-    showGamePublic: Boolean(input.showGamePublic),
+    showHandlePublic,
+    showGamePublic,
     updatedAt: serverTimestamp(),
   };
 
-  const publicPatch = {
+  const publicFields = {
     fullName,
     photoUrl,
-    gamingHandle: input.showHandlePublic ? gamingHandle : '',
-    favoriteGame: input.showGamePublic ? favoriteGame : '',
+    gamingHandle: showHandlePublic ? gamingHandle : '',
+    favoriteGame: showGamePublic ? favoriteGame : '',
     squadTag,
     bio,
     cardTheme,
@@ -830,25 +935,95 @@ export async function updateCurrentUserProfile(input: ProfileCustomizationPayloa
     animationOpacity,
     nameEffect,
     statusMood,
+  };
+
+  const publicPatch = {
+    ...publicFields,
     updatedAt: serverTimestamp(),
   };
 
-  try {
-    await updateDoc(profileRef, privatePatch);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `user_profiles/${uid}`);
-  }
+  // Fast path: execute private and public profile updates in parallel (1 single RTT, zero pre-reads)
+  let [privRes, pubRes] = await Promise.allSettled([
+    updateDoc(profileRef, privatePatch),
+    updateDoc(publicRef, publicPatch),
+  ]);
 
-  if (publicSnap?.exists()) {
-    try {
-      await updateDoc(publicRef, publicPatch);
-    } catch {
-      // Non-fatal: primary private profile save succeeded; public roster sync will self-heal
+  if (privRes.status === 'rejected') {
+    const errCode = (privRes.reason as any)?.code;
+    if (errCode === 'not-found') {
+      // First-time doc wasn't initialized yet — create it and re-apply customization
+      await getOrCreateCurrentUser();
+      try {
+        await updateDoc(profileRef, privatePatch);
+      } catch (retryErr) {
+        handleFirestoreError(retryErr, OperationType.UPDATE, `user_profiles/${uid}`);
+      }
+      pubRes = await Promise.allSettled([updateDoc(publicRef, publicPatch)]).then((r) => r[0]);
+    } else {
+      handleFirestoreError(privRes.reason, OperationType.UPDATE, `user_profiles/${uid}`);
     }
   }
 
-  const updated = await getOrCreateCurrentUser();
-  return { user: updated, message: 'Profile saved to Firebase.' };
+  // Build updated AppUser immediately from cached state (0 extra Firestore reads!)
+  let baseUser: AppUser | null =
+    cachedCurrentUser && cachedCurrentUser.uid === uid ? cachedCurrentUser.user : null;
+  if (!baseUser) {
+    baseUser = await getOrCreateCurrentUser();
+  }
+
+  const updatedUser: AppUser = {
+    ...baseUser,
+    fullName,
+    photoUrl,
+    gamingHandle,
+    bio,
+    favoriteGame,
+    squadTag,
+    discordTag,
+    cardTheme,
+    accentColor,
+    avatarFrame,
+    avatarShape,
+    fontStyle,
+    customFontName,
+    bannerUrl,
+    bannerPreset,
+    cardAnimation,
+    customAnimationUrl,
+    animationOpacity,
+    nameEffect,
+    statusMood,
+    showHandlePublic,
+    showGamePublic,
+  };
+
+  setCachedCurrentUser(updatedUser);
+  patchCachedPublicProfile(uid, publicFields);
+
+  // If public_profiles doc was missing, self-heal in the background without blocking the save UI
+  if (pubRes.status === 'rejected' && (pubRes.reason as any)?.code === 'not-found') {
+    void setDoc(publicRef, {
+      memberId: uid,
+      isPublic: true,
+      ...publicFields,
+      youtubeChannelId: clampString(updatedUser.youtubeChannelId, 128),
+      youtubeChannelTitle: clampString(updatedUser.youtubeChannelTitle, 120),
+      youtubeChannelHandle: clampString(updatedUser.youtubeChannelHandle, 80),
+      youtubeChannelAvatar: clampString(updatedUser.youtubeChannelAvatar, 2048),
+      youtubeChannelUrl: clampString(updatedUser.youtubeChannelUrl, 512),
+      youtubeSubscriberCount: Math.max(0, Math.trunc(updatedUser.youtubeSubscriberCount || 0)),
+      points: Math.max(0, Math.trunc(updatedUser.points || 0)),
+      streamsAttended: 0,
+      lastAttendedVideoId: '',
+      recentAttendanceDates: [],
+      status: updatedUser.status || 'approved',
+      updatedAt: serverTimestamp(),
+    }).catch(() => {
+      // Non-fatal background sync
+    });
+  }
+
+  return { user: updatedUser, message: 'Profile saved to Firebase.' };
 }
 
 async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 6000): Promise<T | null> {
@@ -985,7 +1160,7 @@ async function resolvePublicYouTubeProfile(
     channelTitle: clampString(channelTitle, 120) || 'Member',
     handle: handle.slice(0, 80),
     channelUrl: channelUrl.slice(0, 512),
-    avatar: clampString(avatar, 1024),
+    avatar: clampString(avatar, 2048),
     avatarSynced,
   };
 }
@@ -997,7 +1172,8 @@ export async function linkYouTubeChannelInFirestore(channelInput: string): Promi
 }> {
   const current = requireSignedInUser();
   const uid = current.uid;
-  const existingUser = await getOrCreateCurrentUser();
+  const existingUser =
+    cachedCurrentUser?.uid === uid ? cachedCurrentUser.user : await getOrCreateCurrentUser();
 
   if (existingUser.youtubeChannelId) {
     throw new Error(
@@ -1009,7 +1185,7 @@ export async function linkYouTubeChannelInFirestore(channelInput: string): Promi
     ? existingUser.youtubeChannelAvatar
     : isRealYouTubeAvatarUrl(existingUser.photoUrl)
       ? existingUser.photoUrl
-      : (current.photoURL || '').slice(0, 1024);
+      : (current.photoURL || '').slice(0, 2048);
   const resolved = await resolvePublicYouTubeProfile(
     channelInput,
     existingUser.fullName || current.displayName || 'Member',
@@ -1020,7 +1196,7 @@ export async function linkYouTubeChannelInFirestore(channelInput: string): Promi
     ? resolved.avatar
     : clampString(existingUser.photoUrl || resolved.avatar, 250000);
 
-  const syncedFields = {
+  const syncedPlain = {
     fullName: resolved.channelTitle,
     photoUrl: nextPhotoUrl,
     youtubeChannelId: resolved.channelId,
@@ -1029,32 +1205,32 @@ export async function linkYouTubeChannelInFirestore(channelInput: string): Promi
     youtubeChannelAvatar: resolved.avatar,
     youtubeChannelUrl: resolved.channelUrl,
     youtubeSubscriberCount: Math.max(0, Math.trunc(existingUser.youtubeSubscriberCount || 0)),
+  };
+
+  const syncedFields = {
+    ...syncedPlain,
     updatedAt: serverTimestamp(),
   };
 
-  try {
-    await updateDoc(doc(db, 'user_profiles', uid), syncedFields);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `user_profiles/${uid}`);
+  const [privRes] = await Promise.allSettled([
+    updateDoc(doc(db, 'user_profiles', uid), syncedFields),
+    updateDoc(doc(db, 'public_profiles', uid), syncedFields),
+  ]);
+
+  if (privRes.status === 'rejected') {
+    handleFirestoreError(privRes.reason, OperationType.UPDATE, `user_profiles/${uid}`);
   }
 
-  const publicRef = doc(db, 'public_profiles', uid);
-  const publicSnap = await getDoc(publicRef).catch(() => null);
-  if (publicSnap?.exists()) {
-    try {
-      await updateDoc(publicRef, syncedFields);
-    } catch {
-      // Non-fatal: private profile YouTube link succeeded; public roster sync self-heals
-    }
-  }
+  const updatedUser: AppUser = { ...existingUser, ...syncedPlain };
+  setCachedCurrentUser(updatedUser);
+  patchCachedPublicProfile(uid, syncedPlain);
 
-  const refreshed = await getOrCreateCurrentUser();
   return {
     connected: true,
     message: resolved.avatarSynced
       ? `Synced your profile name & photo from YouTube (${resolved.handle || resolved.channelTitle})!`
       : `Linked YouTube channel ${resolved.handle || resolved.channelTitle} and synced your profile name!`,
-    user: refreshed,
+    user: updatedUser,
   };
 }
 
@@ -1065,7 +1241,8 @@ export async function syncLinkedYouTubeProfileInFirestore(): Promise<{
 }> {
   const current = requireSignedInUser();
   const uid = current.uid;
-  const existingUser = await getOrCreateCurrentUser();
+  const existingUser =
+    cachedCurrentUser?.uid === uid ? cachedCurrentUser.user : await getOrCreateCurrentUser();
 
   if (!existingUser.youtubeChannelId) {
     throw new Error('Enter your YouTube @handle or channel URL first to link your profile.');
@@ -1079,7 +1256,7 @@ export async function syncLinkedYouTubeProfileInFirestore(): Promise<{
     ? existingUser.youtubeChannelAvatar
     : isRealYouTubeAvatarUrl(existingUser.photoUrl)
       ? existingUser.photoUrl
-      : (current.photoURL || '').slice(0, 1024);
+      : (current.photoURL || '').slice(0, 2048);
 
   const resolved = await resolvePublicYouTubeProfile(
     lockedTarget,
@@ -1092,37 +1269,37 @@ export async function syncLinkedYouTubeProfileInFirestore(): Promise<{
     : clampString(existingUser.photoUrl || resolved.avatar, 250000);
 
   // Keep youtubeChannelId / youtubeChannelHandle / youtubeChannelUrl strictly unchanged (locked)
-  const syncPatch = {
+  const syncPlain = {
     fullName: resolved.channelTitle,
     photoUrl: nextPhotoUrl,
     youtubeChannelTitle: resolved.channelTitle,
     youtubeChannelAvatar: resolved.avatar,
+  };
+
+  const syncPatch = {
+    ...syncPlain,
     updatedAt: serverTimestamp(),
   };
 
-  try {
-    await updateDoc(doc(db, 'user_profiles', uid), syncPatch);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `user_profiles/${uid}`);
+  const [privRes] = await Promise.allSettled([
+    updateDoc(doc(db, 'user_profiles', uid), syncPatch),
+    updateDoc(doc(db, 'public_profiles', uid), syncPatch),
+  ]);
+
+  if (privRes.status === 'rejected') {
+    handleFirestoreError(privRes.reason, OperationType.UPDATE, `user_profiles/${uid}`);
   }
 
-  const publicRef = doc(db, 'public_profiles', uid);
-  const publicSnap = await getDoc(publicRef).catch(() => null);
-  if (publicSnap?.exists()) {
-    try {
-      await updateDoc(publicRef, syncPatch);
-    } catch {
-      // Non-fatal: private profile YouTube sync succeeded
-    }
-  }
+  const updatedUser: AppUser = { ...existingUser, ...syncPlain };
+  setCachedCurrentUser(updatedUser);
+  patchCachedPublicProfile(uid, syncPlain);
 
-  const refreshed = await getOrCreateCurrentUser();
   return {
     connected: true,
     message: resolved.avatarSynced
       ? `Profile photo & name synced from YouTube (${existingUser.youtubeChannelHandle || resolved.channelTitle})!`
       : `Profile synced from YouTube (${existingUser.youtubeChannelHandle || resolved.channelTitle}).`,
-    user: refreshed,
+    user: updatedUser,
   };
 }
 
@@ -1186,7 +1363,9 @@ export function subscribeToCurrentUserProfile(
     profileRef,
     (snap) => {
       if (snap.exists() && 'status' in snap.data()) {
-        onUser(mapUserDocToAppUser(uid, snap.data()));
+        const mapped = mapUserDocToAppUser(uid, snap.data());
+        setCachedCurrentUser(mapped);
+        onUser(mapped);
       }
     },
     () => {
@@ -1213,31 +1392,55 @@ export function subscribeToUserAttendanceForStream(
 }
 
 export function subscribeToPublicProfilesChanges(onChange: () => void): () => void {
+  publicProfilesListenerCount += 1;
   const q = query(collection(db, 'public_profiles'), where('isPublic', '==', true));
-  return onSnapshot(
+  const unsubscribe = onSnapshot(
     q,
     (snap) => {
-      cachedPublicMemberCount = { count: snap.size, fetchedAt: Date.now() };
+      const now = Date.now();
+      cachedPublicProfiles = {
+        docs: snap.docs.map((d) => ({ id: d.id, data: d.data() })),
+        fetchedAt: now,
+      };
+      cachedPublicMemberCount = { count: snap.size, fetchedAt: now };
       onChange();
     },
     () => {
       // Non-fatal
     }
   );
+  return () => {
+    publicProfilesListenerCount = Math.max(0, publicProfilesListenerCount - 1);
+    unsubscribe();
+  };
 }
 
 export function subscribeToCommunityChanges(onChange: () => void): () => void {
+  communityListenerCount += 1;
   const unsubNotices = onSnapshot(
     query(collection(db, 'community_notices'), where('isPublished', '==', true)),
-    () => onChange(),
+    (snap) => {
+      cachedPublicNotices = {
+        docs: snap.docs.map((d) => ({ id: d.id, data: d.data() })),
+        fetchedAt: Date.now(),
+      };
+      onChange();
+    },
     () => {}
   );
   const unsubPolls = onSnapshot(
     query(collection(db, 'community_polls'), where('isPublished', '==', true)),
-    () => onChange(),
+    (snap) => {
+      cachedPublicPolls = {
+        docs: snap.docs.map((d) => ({ id: d.id, data: d.data() })),
+        fetchedAt: Date.now(),
+      };
+      onChange();
+    },
     () => {}
   );
   return () => {
+    communityListenerCount = Math.max(0, communityListenerCount - 1);
     unsubNotices();
     unsubPolls();
   };
@@ -1291,8 +1494,13 @@ export async function getLiveStatus(options?: {
   skipYouTubeFetch?: boolean;
 }): Promise<LiveStatusResponse> {
   const skipYouTube = Boolean(options?.skipYouTubeFetch);
-  const needMemberCount =
-    !cachedPublicMemberCount || Date.now() - cachedPublicMemberCount.fetchedAt > 30_000;
+  const cachedCountFresh =
+    cachedPublicProfiles &&
+    (publicProfilesListenerCount > 0 || Date.now() - cachedPublicProfiles.fetchedAt < 30_000)
+      ? cachedPublicProfiles.docs.length
+      : cachedPublicMemberCount && Date.now() - cachedPublicMemberCount.fetchedAt < 30_000
+        ? cachedPublicMemberCount.count
+        : null;
 
   const [settings, streams, publicCount, detected] = await Promise.all([
     loadGeneralSettings(),
@@ -1301,14 +1509,11 @@ export async function getLiveStatus(options?: {
       : cachedPublicStreams && Date.now() - cachedPublicStreams.fetchedAt < 10_000
         ? Promise.resolve(cachedPublicStreams.items.map((m) => m.stream))
         : listLivestreams().catch(() => [] as LiveStream[]),
-    needMemberCount
-      ? getDocs(query(collection(db, 'public_profiles'), where('isPublic', '==', true)))
-          .then((s) => {
-            cachedPublicMemberCount = { count: s.size, fetchedAt: Date.now() };
-            return s.size;
-          })
-          .catch(() => cachedPublicMemberCount?.count ?? 0)
-      : Promise.resolve(cachedPublicMemberCount!.count),
+    cachedCountFresh !== null
+      ? Promise.resolve(cachedCountFresh)
+      : getCachedOrFetchPublicProfiles()
+          .then((docs) => docs.length)
+          .catch(() => cachedPublicMemberCount?.count ?? 0),
     skipYouTube
       ? Promise.resolve(cachedYouTubeDetection?.data ?? null)
       : detectYouTubeLivestream(false),
@@ -1427,10 +1632,16 @@ function computeAttendanceStreak(userRecords: AttendanceRecord[], allStreams: Li
 }
 
 export async function getDashboardData(): Promise<DashboardResponse> {
-  const user = await getOrCreateCurrentUser();
+  const currentUid = auth.currentUser?.uid;
+  const user =
+    currentUid && cachedCurrentUser?.uid === currentUid
+      ? cachedCurrentUser.user
+      : await getOrCreateCurrentUser();
   const [records, streams, customBadges] = await Promise.all([
     getUserAttendanceRecords(user.id),
-    listLivestreams().catch(() => [] as LiveStream[]),
+    cachedPublicStreams && Date.now() - cachedPublicStreams.fetchedAt < 15_000
+      ? Promise.resolve(cachedPublicStreams.items.map((m) => m.stream))
+      : listLivestreams().catch(() => [] as LiveStream[]),
     getUserCustomBadges(user.id),
   ]);
 
@@ -1583,7 +1794,7 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
         youtubeChannelId: clampString(userObj.youtubeChannelId || '', 128),
         youtubeChannelTitle: clampString(userObj.youtubeChannelTitle || '', 120),
         youtubeChannelHandle: clampString(userObj.youtubeChannelHandle || '', 80),
-        youtubeChannelAvatar: clampString(userObj.youtubeChannelAvatar || '', 1024),
+        youtubeChannelAvatar: clampString(userObj.youtubeChannelAvatar || '', 2048),
         youtubeChannelUrl: clampString(userObj.youtubeChannelUrl || '', 512),
         youtubeSubscriberCount:
           typeof userObj.youtubeSubscriberCount === 'number' && userObj.youtubeSubscriberCount >= 0
@@ -1664,9 +1875,16 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
     handleFirestoreError(err, OperationType.WRITE, `attendance/${recordId}`);
   }
 
-  // Instant in-memory badge unlock computation (0 extra Firestore reads!)
+  // Instant in-memory badge unlock computation & cache sync (0 extra Firestore reads!)
   const nextTotalAttended = prevUserStreams + 1;
   const finalPoints = prevUserPoints + awardedPoints;
+  setCachedCurrentUser({ ...userObj, points: finalPoints });
+  patchCachedPublicProfile(uid, {
+    points: finalPoints,
+    streamsAttended: nextTotalAttended,
+    lastAttendedVideoId: videoId,
+  });
+
   const prevBadges = computeAchievements(userObj, prevUserStreams, Math.min(prevUserStreams, 1));
   const nextBadges = computeAchievements(
     { ...userObj, points: finalPoints },
@@ -1726,23 +1944,18 @@ export async function getFilteredAttendanceHistory(params: {
 export async function getLeaderboard(
   period: 'all' | 'monthly' | 'weekly'
 ): Promise<{ entries: LeaderboardEntry[]; totalTracked: number }> {
-  const [settings, badgesByUser] = await Promise.all([
+  const [settings, badgesByUser, publicDocs] = await Promise.all([
     loadGeneralSettings(),
     getPublicAwardsGroupedByUser(),
+    getCachedOrFetchPublicProfiles(),
   ]);
-  let snap;
-  try {
-    snap = await getDocs(query(collection(db, 'public_profiles'), where('isPublic', '==', true)));
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'public_profiles');
-  }
 
   const nowMs = Date.now();
   const windowMs = period === 'weekly' ? 7 * 86_400_000 : period === 'monthly' ? 30 * 86_400_000 : 0;
 
-  const rawEntries = snap.docs
+  const rawEntries = publicDocs
     .map((d): LeaderboardEntry | null => {
-      const data = d.data();
+      const data = d.data;
       if (data.status && data.status !== 'approved') return null;
 
       let points = typeof data.points === 'number' ? data.points : 0;
@@ -1808,16 +2021,16 @@ export async function getLeaderboard(
 
 export async function getCommunityHub(): Promise<CommunityHubResponse> {
   const currentUid = auth.currentUser?.uid || null;
-  const [noticesSnap, pollsSnap, publicSnap, badgesByUser] = await Promise.all([
-    getDocs(query(collection(db, 'community_notices'), where('isPublished', '==', true))).catch(() => null),
-    getDocs(query(collection(db, 'community_polls'), where('isPublished', '==', true))).catch(() => null),
-    getDocs(query(collection(db, 'public_profiles'), where('isPublic', '==', true))).catch(() => null),
+  const [noticeDocs, pollDocs, publicDocs, badgesByUser] = await Promise.all([
+    getCachedOrFetchPublicNotices(),
+    getCachedOrFetchPublicPolls(),
+    getCachedOrFetchPublicProfiles().catch(() => [] as CachedRawDoc[]),
     getPublicAwardsGroupedByUser(),
   ]);
 
-  const notices: CommunityNotice[] = (noticesSnap?.docs || [])
+  const notices: CommunityNotice[] = noticeDocs
     .map((d) => {
-      const data = d.data();
+      const data = d.data;
       return {
         id: typeof data.numericId === 'number' ? data.numericId : 1,
         title: String(data.title || ''),
@@ -1833,20 +2046,35 @@ export async function getCommunityHub(): Promise<CommunityHubResponse> {
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
 
+  const votesCacheValid = Boolean(
+    currentUid &&
+      cachedUserPollVotes &&
+      cachedUserPollVotes.uid === currentUid &&
+      Date.now() - cachedUserPollVotes.fetchedAt < USER_POLL_VOTES_TTL_MS
+  );
+  const freshVotesMap = new Map<string, number>();
+
   const polls: CommunityPoll[] = await Promise.all(
-    (pollsSnap?.docs || []).map(async (d) => {
-      const data = d.data();
+    pollDocs.map(async (d) => {
+      const data = d.data;
       const options: string[] = Array.isArray(data.options) ? data.options : [];
       const counts: number[] = Array.isArray(data.optionCounts) ? data.optionCounts : [];
       let myVote: number | null = null;
       if (currentUid) {
-        try {
-          const voteSnap = await getDoc(doc(db, 'community_polls', d.id, 'votes', currentUid));
-          if (voteSnap.exists() && typeof voteSnap.data().optionIndex === 'number') {
-            myVote = voteSnap.data().optionIndex;
+        if (votesCacheValid && cachedUserPollVotes) {
+          const cachedChoice = cachedUserPollVotes.votes.get(d.id);
+          myVote = typeof cachedChoice === 'number' ? cachedChoice : null;
+        } else {
+          try {
+            const voteSnap = await getDoc(doc(db, 'community_polls', d.id, 'votes', currentUid));
+            if (voteSnap.exists() && typeof voteSnap.data().optionIndex === 'number') {
+              const voteIdx: number = voteSnap.data().optionIndex;
+              myVote = voteIdx;
+              freshVotesMap.set(d.id, voteIdx);
+            }
+          } catch {
+            // Non-fatal
           }
-        } catch {
-          // Non-fatal
         }
       }
       return {
@@ -1864,11 +2092,16 @@ export async function getCommunityHub(): Promise<CommunityHubResponse> {
       };
     })
   );
+
+  if (currentUid && !votesCacheValid) {
+    cachedUserPollVotes = { uid: currentUid, votes: freshVotesMap, fetchedAt: Date.now() };
+  }
+
   polls.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
-  const roster: PublicRosterMember[] = (publicSnap?.docs || [])
+  const roster: PublicRosterMember[] = publicDocs
     .map((d): PublicRosterMember | null => {
-      const data = d.data();
+      const data = d.data;
       if (data.status && data.status !== 'approved') return null;
       const points = typeof data.points === 'number' ? data.points : 0;
       return {
@@ -1990,6 +2223,17 @@ export async function voteOnCommunityPoll(pollNumericId: number, optionIndex: nu
     handleFirestoreError(err, OperationType.WRITE, `community_polls/${pollId}/votes/${uid}`);
   }
 
+  if (cachedUserPollVotes && cachedUserPollVotes.uid === uid) {
+    cachedUserPollVotes.votes.set(pollId, cleanIdx);
+    cachedUserPollVotes.fetchedAt = Date.now();
+  } else {
+    cachedUserPollVotes = {
+      uid,
+      votes: new Map([[pollId, cleanIdx]]),
+      fetchedAt: Date.now(),
+    };
+  }
+
   return { message: resultMessage };
 }
 
@@ -2064,7 +2308,14 @@ async function getUserCustomBadges(uid: string): Promise<UserBadgeAward[]> {
   }
 }
 
-async function getPublicAwardsGroupedByUser(): Promise<Map<string, UserBadgeAward[]>> {
+async function getPublicAwardsGroupedByUser(force = false): Promise<Map<string, UserBadgeAward[]>> {
+  if (
+    !force &&
+    cachedPublicAwards &&
+    Date.now() - cachedPublicAwards.fetchedAt < PUBLIC_AWARDS_CACHE_TTL_MS
+  ) {
+    return cachedPublicAwards.map;
+  }
   const map = new Map<string, UserBadgeAward[]>();
   try {
     const snap = await getDocs(query(collection(db, 'user_badges'), where('isPublic', '==', true)));
@@ -2077,8 +2328,9 @@ async function getPublicAwardsGroupedByUser(): Promise<Map<string, UserBadgeAwar
     for (const list of map.values()) {
       list.sort((a, b) => new Date(b.awardedAt).getTime() - new Date(a.awardedAt).getTime());
     }
+    cachedPublicAwards = { map, fetchedAt: Date.now() };
   } catch {
-    // Non-fatal
+    return cachedPublicAwards?.map || map;
   }
   return map;
 }
@@ -3114,6 +3366,7 @@ export async function adminUpdateCustomBadge(
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `custom_badges/${badgeId}`);
   }
+  invalidatePublicAwardsCache();
   await writeAuditLog('UPDATE_CUSTOM_BADGE', 'custom_badge', badgeId, `Updated custom badge "${nextTitle}"`);
   return { ok: true };
 }
@@ -3130,6 +3383,7 @@ export async function adminDeleteCustomBadge(badgeId: string): Promise<{ ok: boo
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `custom_badges/${badgeId}`);
   }
+  invalidatePublicAwardsCache();
   await writeAuditLog(
     'DELETE_CUSTOM_BADGE',
     'custom_badge',
@@ -3188,6 +3442,7 @@ export async function adminAwardCustomBadge(input: {
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `user_badges/${awardId}`);
     }
+    invalidatePublicAwardsCache();
     await writeAuditLog(
       'UPDATE_BADGE_AWARD',
       'user_badge',
@@ -3220,6 +3475,7 @@ export async function adminAwardCustomBadge(input: {
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `user_badges/${awardId}`);
   }
+  invalidatePublicAwardsCache();
   await writeAuditLog(
     'AWARD_CUSTOM_BADGE',
     'user_badge',
@@ -3236,6 +3492,7 @@ export async function adminRevokeCustomBadge(awardId: string): Promise<{ ok: boo
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `user_badges/${awardId}`);
   }
+  invalidatePublicAwardsCache();
   await writeAuditLog('REVOKE_CUSTOM_BADGE', 'user_badge', awardId, `Revoked badge award ${awardId}`);
   return { ok: true };
 }

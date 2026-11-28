@@ -120,7 +120,7 @@
         },
         "customAnimationUrl": {
           "type": "string",
-          "maxLength": 1024
+          "maxLength": 2048
         },
         "animationOpacity": {
           "type": "number"
@@ -153,7 +153,7 @@
         },
         "youtubeChannelAvatar": {
           "type": "string",
-          "maxLength": 1024
+          "maxLength": 2048
         },
         "youtubeChannelUrl": {
           "type": "string",
@@ -266,7 +266,7 @@
         },
         "customAnimationUrl": {
           "type": "string",
-          "maxLength": 1024
+          "maxLength": 2048
         },
         "animationOpacity": {
           "type": "number"
@@ -293,7 +293,7 @@
         },
         "youtubeChannelAvatar": {
           "type": "string",
-          "maxLength": 1024
+          "maxLength": 2048
         },
         "youtubeChannelUrl": {
           "type": "string",

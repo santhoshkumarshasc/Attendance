@@ -14,7 +14,10 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
-import { subscribeToCommunityChanges } from '../lib/firebaseBackend';
+import {
+  subscribeToCommunityChanges,
+  subscribeToPublicProfilesChanges,
+} from '../lib/firebaseBackend';
 import {
   ACCENT_STYLES,
   getNameEffectClass,
@@ -72,16 +75,19 @@ export function CommunityView({ onNavigate }: CommunityViewProps) {
   useEffect(() => {
     void loadHub(false);
     let debounceTimer: number | null = null;
-    const unsubscribe = subscribeToCommunityChanges(() => {
+    const scheduleRefresh = () => {
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
       debounceTimer = window.setTimeout(() => {
         debounceTimer = null;
         void loadHub(true);
-      }, 250);
-    });
+      }, 60);
+    };
+    const unsubscribeCommunity = subscribeToCommunityChanges(scheduleRefresh);
+    const unsubscribeProfiles = subscribeToPublicProfilesChanges(scheduleRefresh);
     return () => {
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
-      unsubscribe();
+      unsubscribeCommunity();
+      unsubscribeProfiles();
     };
   }, [loadHub]);
 
@@ -104,7 +110,7 @@ export function CommunityView({ onNavigate }: CommunityViewProps) {
         body: { optionIndex },
       });
       setVoteNotice(res.message);
-      await loadHub();
+      await loadHub(true);
     } catch (err) {
       setVoteError(err instanceof Error ? err.message : 'Unable to submit your vote.');
     } finally {

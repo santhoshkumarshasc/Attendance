@@ -186,21 +186,28 @@ export function DashboardView({
     };
   }, []);
 
-  const loadDashboard = () => {
+  const loadDashboard = (silent = false) => {
     if (!user || !firebaseUser) {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!silent) setLoading(true);
     apiRequest<DashboardResponse>('/api/dashboard', { requireAuth: true })
       .then((res) => setData(res))
       .catch(() => {})
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!silent) setLoading(false);
+      });
   };
 
   useEffect(() => {
-    loadDashboard();
-  }, [user, firebaseUser?.uid]);
+    loadDashboard(Boolean(data && data.user.id === firebaseUser?.uid));
+  }, [user?.id, user?.points, firebaseUser?.uid]);
+
+  useEffect(() => {
+    if (!user) return;
+    setData((prev) => (prev && prev.user.id === user.id ? { ...prev, user } : prev));
+  }, [user]);
 
   const openCustomizer = () => {
     const current = user || data?.user;
@@ -323,7 +330,7 @@ export function DashboardView({
       setCode('');
       void refreshProfile().catch(() => {});
       void onRefreshLive().catch(() => {});
-      loadDashboard();
+      loadDashboard(true);
     } catch (err) {
       setCodeError(err instanceof Error ? err.message : 'Unable to verify attendance code.');
     } finally {
@@ -380,7 +387,7 @@ export function DashboardView({
     setProfileSuccess(null);
     setSavingProfile(true);
     try {
-      await updateProfile({
+      const savedUser = await updateProfile({
         fullName: editName.trim(),
         photoUrl: editPhotoUrl.trim(),
         gamingHandle: editHandle.trim(),
@@ -404,9 +411,9 @@ export function DashboardView({
         showHandlePublic: editShowHandlePublic,
         showGamePublic: editShowGamePublic,
       });
+      setData((prev) => (prev ? { ...prev, user: savedUser } : prev));
       setCustomizerOpen(false);
       setProfileSuccess('Profile customization saved.');
-      loadDashboard();
     } catch (err) {
       setProfileError(err instanceof Error ? err.message : 'Could not save profile changes.');
     } finally {

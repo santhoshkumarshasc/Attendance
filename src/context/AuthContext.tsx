@@ -9,6 +9,7 @@ import {
 } from 'firebase/auth';
 import { auth, ensureAuthPersistence, formatUserFriendlyError, googleProvider } from '../lib/firebase';
 import {
+  clearClientSessionCaches,
   getOrCreateCurrentUser,
   linkYouTubeChannelInFirestore,
   subscribeToCurrentUserProfile,
@@ -155,7 +156,11 @@ export function AuthProvider({
   const autoRouteRef = useRef(onAutoRouteAfterLogin);
   autoRouteRef.current = onAutoRouteAfterLogin;
 
+  const userRef = useRef<AppUser | null>(user);
+  userRef.current = user;
+
   const commitUser = useCallback((nextUser: AppUser | null) => {
+    userRef.current = nextUser;
     setUser(nextUser);
     if (nextUser) {
       writeCachedSession(nextUser);
@@ -477,6 +482,7 @@ export function AuthProvider({
     setNeedsYouTubePrompt(false);
     setAuthError(null);
     clearCachedSession();
+    clearClientSessionCaches();
     try {
       window.sessionStorage.removeItem(ACTIVE_PAGE_KEY);
     } catch {
@@ -484,16 +490,48 @@ export function AuthProvider({
     }
     await signOut(auth);
     setFirebaseUser(null);
+    userRef.current = null;
     setUser(null);
   }, []);
 
   const updateProfile = useCallback(
     async (input: ProfileCustomizationInput): Promise<AppUser> => {
+      const prevUser = userRef.current;
+      if (prevUser && input.fullName.trim()) {
+        commitUser({
+          ...prevUser,
+          fullName: input.fullName.trim().slice(0, 120),
+          photoUrl: input.photoUrl.trim(),
+          gamingHandle: input.gamingHandle.trim(),
+          bio: input.bio.trim(),
+          favoriteGame: input.favoriteGame.trim(),
+          squadTag: input.squadTag.trim(),
+          discordTag: input.discordTag.trim(),
+          cardTheme: input.cardTheme,
+          accentColor: input.accentColor,
+          avatarFrame: input.avatarFrame,
+          avatarShape: input.avatarShape ?? prevUser.avatarShape,
+          fontStyle: input.fontStyle ?? prevUser.fontStyle,
+          customFontName: input.customFontName ?? prevUser.customFontName,
+          bannerUrl: input.bannerUrl ?? prevUser.bannerUrl,
+          bannerPreset: input.bannerPreset ?? prevUser.bannerPreset,
+          cardAnimation: input.cardAnimation ?? prevUser.cardAnimation,
+          customAnimationUrl: input.customAnimationUrl ?? prevUser.customAnimationUrl,
+          animationOpacity: input.animationOpacity ?? prevUser.animationOpacity,
+          nameEffect: input.nameEffect ?? prevUser.nameEffect,
+          statusMood: input.statusMood ?? prevUser.statusMood,
+          showHandlePublic: input.showHandlePublic,
+          showGamePublic: input.showGamePublic,
+        });
+      }
       try {
         const res = await updateCurrentUserProfile(input);
         commitUser(res.user);
         return res.user;
       } catch (err) {
+        if (prevUser) {
+          commitUser(prevUser);
+        }
         throw new Error(formatUserFriendlyError(err, 'Could not save profile changes.'));
       }
     },

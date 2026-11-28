@@ -140,8 +140,8 @@ service cloud.firestore {
         && getAfter(votePath).data.updatedAt == request.time;
     }
 
-    // Validation Blueprint: Profile Customization & YouTube Sync fields (used on partial updates so legacy docs never fail)
-    function isValidProfileCustomizationFields(data) {
+    // Validation Blueprint: Profile Style & Identity Customization fields (isolated from YouTube fields so legacy YT data never blocks profile saves)
+    function isValidProfileStyleFields(data) {
       return (!('fullName' in data) || (data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120))
         && isOptionalString(data, 'photoUrl', 250000)
         && isOptionalString(data, 'bio', 300)
@@ -158,19 +158,31 @@ service cloud.firestore {
         && isOptionalString(data, 'bannerUrl', 350000)
         && (!('bannerPreset' in data) || data.bannerPreset == null || data.bannerPreset == '' || (data.bannerPreset is string && data.bannerPreset in ['none', 'crimson-forge', 'nether-portal', 'emerald-craft', 'golden-arena', 'cyber-grid', 'midnight-aurora', 'sunset-drift']))
         && (!('cardAnimation' in data) || data.cardAnimation == null || data.cardAnimation == '' || (data.cardAnimation is string && data.cardAnimation in ['none', 'aurora', 'particles', 'shimmer', 'matrix', 'starfield', 'pulse-border', 'cyber-scan', 'confetti']))
-        && isOptionalString(data, 'customAnimationUrl', 1024)
+        && isOptionalString(data, 'customAnimationUrl', 2048)
         && (!('animationOpacity' in data) || data.animationOpacity == null || ((data.animationOpacity is int || data.animationOpacity is float) && data.animationOpacity >= 0 && data.animationOpacity <= 100))
         && (!('nameEffect' in data) || data.nameEffect == null || data.nameEffect == '' || (data.nameEffect is string && data.nameEffect in ['none', 'gradient', 'glow', 'outline', 'rainbow']))
         && isOptionalString(data, 'statusMood', 48)
         && isOptionalBool(data, 'showHandlePublic')
         && isOptionalBool(data, 'showGamePublic')
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: YouTube Channel Sync fields (isolated from style fields)
+    function isValidYouTubeSyncFields(data) {
+      return (!('fullName' in data) || (data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120))
+        && isOptionalString(data, 'photoUrl', 250000)
         && isOptionalString(data, 'youtubeChannelId', 128)
         && isOptionalString(data, 'youtubeChannelTitle', 120)
         && isOptionalString(data, 'youtubeChannelHandle', 80)
-        && isOptionalString(data, 'youtubeChannelAvatar', 1024)
+        && isOptionalString(data, 'youtubeChannelAvatar', 2048)
         && isOptionalString(data, 'youtubeChannelUrl', 512)
         && isOptionalNonNegNum(data, 'youtubeSubscriberCount')
         && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Combined Profile Customization & YouTube Sync fields
+    function isValidProfileCustomizationFields(data) {
+      return isValidProfileStyleFields(data) && isValidYouTubeSyncFields(data);
     }
 
     // Validation Blueprint: Admin Member Patch fields (immune to unrelated legacy fields)
@@ -566,17 +578,25 @@ service cloud.firestore {
               incoming().points
             )
           )
-          // Tier 2A: Owner Profile & YouTube Customization (strict allowlist + field validation, immune to unrelated legacy fields; YouTube link locked once set)
+          // Tier 2A-1: Any Verified Member Profile Customization Save (isolated from YouTube & legacy fields, zero status lock)
           || (
             isOwner(userId)
-            && isValidProfileCustomizationFields(incoming())
-            && isYouTubeLinkUnchangedOrFirstLink(existing(), incoming())
+            && isValidProfileStyleFields(incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'photoUrl', 'bio', 'gamingHandle', 'favoriteGame', 'squadTag', 'discordTag',
               'cardTheme', 'accentColor', 'avatarFrame', 'avatarShape', 'fontStyle',
               'customFontName', 'bannerUrl', 'bannerPreset', 'cardAnimation',
               'customAnimationUrl', 'animationOpacity', 'nameEffect', 'statusMood',
-              'showHandlePublic', 'showGamePublic',
+              'showHandlePublic', 'showGamePublic', 'updatedAt'
+            ])
+          )
+          // Tier 2A-2: Owner YouTube Channel Link & Sync (YouTube link locked once set)
+          || (
+            isOwner(userId)
+            && isValidYouTubeSyncFields(incoming())
+            && isYouTubeLinkUnchangedOrFirstLink(existing(), incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'photoUrl',
               'youtubeChannelId', 'youtubeChannelTitle', 'youtubeChannelHandle',
               'youtubeChannelAvatar', 'youtubeChannelUrl', 'youtubeSubscriberCount', 'updatedAt'
             ])
@@ -670,17 +690,26 @@ service cloud.firestore {
               incoming().points
             )
           )
-          // Owner Profile & YouTube Customization Sync (strict allowlist + field validation, immune to unrelated legacy fields; YouTube link locked once set)
+          // Any Verified Member Profile Customization Sync (isolated from YouTube & legacy fields, zero status lock)
           || (
             isOwner(userId)
-            && isValidProfileCustomizationFields(incoming())
+            && isValidProfileStyleFields(incoming())
             && (!('memberId' in existing()) || incoming().memberId == existing().memberId)
-            && isYouTubeLinkUnchangedOrFirstLink(existing(), incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'photoUrl', 'bio', 'gamingHandle', 'favoriteGame', 'squadTag',
               'cardTheme', 'accentColor', 'avatarFrame', 'avatarShape', 'fontStyle',
               'customFontName', 'bannerUrl', 'bannerPreset', 'cardAnimation',
-              'customAnimationUrl', 'animationOpacity', 'nameEffect', 'statusMood',
+              'customAnimationUrl', 'animationOpacity', 'nameEffect', 'statusMood', 'updatedAt'
+            ])
+          )
+          // Owner YouTube Channel Sync (YouTube link locked once set)
+          || (
+            isOwner(userId)
+            && isValidYouTubeSyncFields(incoming())
+            && (!('memberId' in existing()) || incoming().memberId == existing().memberId)
+            && isYouTubeLinkUnchangedOrFirstLink(existing(), incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'photoUrl',
               'youtubeChannelId', 'youtubeChannelTitle', 'youtubeChannelHandle',
               'youtubeChannelAvatar', 'youtubeChannelUrl', 'youtubeSubscriberCount', 'updatedAt'
             ])
