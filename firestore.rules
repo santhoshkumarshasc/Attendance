@@ -33,11 +33,17 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == userId;
     }
 
+    function isMatchingAuthEmail(email) {
+      return email is string
+        && request.auth.token.email is string
+        && email.lower() == request.auth.token.email.lower();
+    }
+
     function isBootstrappedAdmin() {
-      return isVerifiedUser() && (
-        request.auth.token.email == 'rtmgamertamil@gmail.com'
-        || request.auth.token.email == 'teamsodacrafttamil@gmail.com'
-        || request.auth.token.email == 'gitsmesk@gmail.com'
+      return isVerifiedUser() && request.auth.token.email is string && (
+        request.auth.token.email.lower() == 'rtmgamertamil@gmail.com'
+        || request.auth.token.email.lower() == 'teamsodacrafttamil@gmail.com'
+        || request.auth.token.email.lower() == 'gitsmesk@gmail.com'
       );
     }
 
@@ -65,10 +71,57 @@ service cloud.firestore {
       return !('youtubeChannelId' in existingData)
         || existingData.youtubeChannelId == ''
         || (
-          incomingData.youtubeChannelId == existingData.youtubeChannelId
+          'youtubeChannelId' in incomingData
+          && incomingData.youtubeChannelId == existingData.youtubeChannelId
           && (!('youtubeChannelHandle' in existingData) || incomingData.youtubeChannelHandle == existingData.youtubeChannelHandle)
           && (!('youtubeChannelUrl' in existingData) || incomingData.youtubeChannelUrl == existingData.youtubeChannelUrl)
         );
+    }
+
+    // Single-read livestream verification for attendance creation (keeps transaction rule calls well under Firestore limits)
+    function hasValidAttendanceStream(videoId, codeHash, pointsAwarded) {
+      let streamPath = /databases/$(database)/documents/livestreams/$(videoId);
+      let stream = get(streamPath).data;
+      return exists(streamPath)
+        && stream.status == 'live'
+        && stream.attendanceOpen == true
+        && stream.codeHash != ''
+        && codeHash == stream.codeHash
+        && pointsAwarded == stream.pointsPerAttendance;
+    }
+
+    // Replay-proof atomic attendance check-in verification for user_profiles / public_profiles
+    function hasMatchingNewAttendance(videoId, userId, prevPoints, nextPoints) {
+      let attPath = /databases/$(database)/documents/attendance/$(videoId + '_' + userId);
+      return !exists(attPath)
+        && existsAfter(attPath)
+        && nextPoints == prevPoints + getAfter(attPath).data.pointsAwarded;
+    }
+
+    // Allows self-healing creation of public_profiles for an existing user matching their verified user_profiles stats
+    function hasMatchingOwnerProfileForPublicCreate(userId, incomingData) {
+      let profilePath = /databases/$(database)/documents/user_profiles/$(userId);
+      let profile = get(profilePath).data;
+      return exists(profilePath)
+        && incomingData.points == profile.points
+        && incomingData.streamsAttended == profile.streamsAttended
+        && incomingData.status == profile.status;
+    }
+
+    // Single-read poll verification for vote writes
+    function isPollOpenWithValidOption(pollId, optionIndex) {
+      let pollPath = /databases/$(database)/documents/community_polls/$(pollId);
+      let poll = get(pollPath).data;
+      return exists(pollPath)
+        && poll.isOpen == true
+        && optionIndex < poll.options.size();
+    }
+
+    // Atomic poll vote verification on community_polls update
+    function hasMatchingPollVote(pollId) {
+      let votePath = /databases/$(database)/documents/community_polls/$(pollId)/votes/$(request.auth.uid);
+      return existsAfter(votePath)
+        && getAfter(votePath).data.updatedAt == request.time;
     }
 
     // Validation Blueprint: UserProfile
@@ -406,25 +459,27 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          isAdmin() || (
+          (
             isOwner(userId)
-            && incoming().email == request.auth.token.email
+            && isMatchingAuthEmail(incoming().email)
             && incoming().role == 'member'
             && incoming().status in ['approved', 'pending']
             && incoming().points == 0
             && incoming().streamsAttended == 0
           )
+          || isAdmin()
         );
       allow update: if isValidId(userId)
         && isValidUserProfile(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
+        && (!('uid' in existing()) || incoming().uid == existing().uid)
+        && (
+          (!('createdAt' in existing()) && incoming().createdAt == request.time)
+          || ('createdAt' in existing() && incoming().createdAt == existing().createdAt)
+        )
         && incoming().updatedAt == request.time
         && (
-          // Tier 1: Admin full update
-          isAdmin()
           // Tier 2A: Owner Profile & YouTube Customization (cannot change role, status, rollNumber, registerNumber, points, streamsAttended; YouTube link locked once set)
-          || (
+          (
             isOwner(userId)
             && isYouTubeLinkUnchangedOrFirstLink(existing(), incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -441,49 +496,59 @@ service cloud.firestore {
               'points', 'streamsAttended', 'lastAttendedVideoId', 'updatedAt'
             ])
             && isValidId(incoming().lastAttendedVideoId)
-            && incoming().streamsAttended == existing().streamsAttended + 1
-            && !exists(/databases/$(database)/documents/attendance/$(incoming().lastAttendedVideoId + '_' + userId))
-            && existsAfter(/databases/$(database)/documents/attendance/$(incoming().lastAttendedVideoId + '_' + userId))
-            && incoming().points == existing().points + getAfter(/databases/$(database)/documents/attendance/$(incoming().lastAttendedVideoId + '_' + userId)).data.pointsAwarded
+            && incoming().streamsAttended == (('streamsAttended' in existing()) ? existing().streamsAttended : 0) + 1
+            && hasMatchingNewAttendance(
+              incoming().lastAttendedVideoId,
+              userId,
+              ('points' in existing()) ? existing().points : 0,
+              incoming().points
+            )
           )
           // Tier 2C: One-time upgrade for legacy minimal user_profiles docs missing full schema fields
           || (
             isOwner(userId)
             && !('status' in existing())
-            && incoming().email == existing().email
+            && isMatchingAuthEmail(incoming().email)
             && incoming().role == 'member'
             && incoming().status in ['approved', 'pending']
             && incoming().points == 0
             && incoming().streamsAttended == 0
           )
+          // Tier 1: Admin full update
+          || isAdmin()
         );
       allow delete: if isValidId(userId) && isAdmin();
     }
 
     // 2. Public Profiles (ZERO PII — Powers Leaderboard & Squad Roster)
     match /public_profiles/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin() || (resource != null && existing().isPublic == true));
+      allow get: if isValidId(userId) && (isOwner(userId) || (resource != null && existing().isPublic == true) || isAdmin());
       allow list: if resource.data.isPublic == true || isAdmin();
       allow create: if isValidId(userId)
         && isValidPublicProfile(incoming(), userId)
         && incoming().updatedAt == request.time
         && (
-          isAdmin() || (
+          (
             isOwner(userId)
-            && incoming().points == 0
-            && incoming().streamsAttended == 0
             && incoming().recentAttendanceDates.size() == 0
-            && incoming().status in ['approved', 'pending']
+            && (
+              (
+                incoming().points == 0
+                && incoming().streamsAttended == 0
+                && incoming().status in ['approved', 'pending']
+              )
+              || hasMatchingOwnerProfileForPublicCreate(userId, incoming())
+            )
           )
+          || isAdmin()
         );
       allow update: if isValidId(userId)
         && isValidPublicProfile(incoming(), userId)
         && incoming().memberId == existing().memberId
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
           // Owner Profile & YouTube Customization Sync (YouTube link locked once set)
-          || (
+          (
             isOwner(userId)
             && isYouTubeLinkUnchangedOrFirstLink(existing(), incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -500,11 +565,15 @@ service cloud.firestore {
               'points', 'streamsAttended', 'lastAttendedVideoId', 'recentAttendanceDates', 'updatedAt'
             ])
             && isValidId(incoming().lastAttendedVideoId)
-            && incoming().streamsAttended == existing().streamsAttended + 1
-            && !exists(/databases/$(database)/documents/attendance/$(incoming().lastAttendedVideoId + '_' + userId))
-            && existsAfter(/databases/$(database)/documents/attendance/$(incoming().lastAttendedVideoId + '_' + userId))
-            && incoming().points == existing().points + getAfter(/databases/$(database)/documents/attendance/$(incoming().lastAttendedVideoId + '_' + userId)).data.pointsAwarded
+            && incoming().streamsAttended == (('streamsAttended' in existing()) ? existing().streamsAttended : 0) + 1
+            && hasMatchingNewAttendance(
+              incoming().lastAttendedVideoId,
+              userId,
+              ('points' in existing()) ? existing().points : 0,
+              incoming().points
+            )
           )
+          || isAdmin()
         );
       allow delete: if isValidId(userId) && isAdmin();
     }
@@ -525,17 +594,18 @@ service cloud.firestore {
         && isValidCounter(incoming())
         && incoming().updatedAt == request.time
         && (
-          isAdmin() || (
+          (
             incoming().diff(existing()).affectedKeys().hasOnly(['nextSequence', 'updatedAt'])
             && incoming().nextSequence == existing().nextSequence + 1
           )
+          || isAdmin()
         );
       allow delete: if false;
     }
 
     // 4. Livestreams (Public read, Admin full control, Verified member atomic counter increment on check-in)
     match /livestreams/{videoId} {
-      allow get: if isValidId(videoId) && (isAdmin() || (resource != null && existing().isPublic == true));
+      allow get: if isValidId(videoId) && ((resource != null && existing().isPublic == true) || isAdmin());
       allow list: if resource.data.isPublic == true || isAdmin();
       allow create: if isValidId(videoId)
         && isAdmin()
@@ -548,8 +618,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
-          || (
+          (
             isVerifiedUser()
             && existing().status == 'live'
             && existing().attendanceOpen == true
@@ -558,6 +627,7 @@ service cloud.firestore {
             && !exists(/databases/$(database)/documents/attendance/$(videoId + '_' + request.auth.uid))
             && existsAfter(/databases/$(database)/documents/attendance/$(videoId + '_' + request.auth.uid))
           )
+          || isAdmin()
         );
       allow delete: if isValidId(videoId) && isAdmin();
     }
@@ -581,26 +651,22 @@ service cloud.firestore {
     // 6. Attendance Records (Cryptographically verified against live stream codeHash)
     match /attendance/{recordId} {
       allow get: if isValidId(recordId) && (
-        isAdmin()
-        || (resource != null && isOwner(existing().userId))
+        (resource != null && isOwner(existing().userId))
         || (resource == null && isVerifiedUser() && recordId.matches('^.+_' + request.auth.uid + '$'))
+        || isAdmin()
       );
-      allow list: if isAdmin() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+      allow list: if (isVerifiedUser() && resource.data.userId == request.auth.uid) || isAdmin();
       allow create: if isValidId(recordId)
         && isValidAttendanceRecord(incoming(), recordId)
         && incoming().createdAt == request.time
         && (
-          isAdmin() || (
+          (
             isOwner(incoming().userId)
             && recordId == incoming().videoId + '_' + request.auth.uid
             && incoming().source == 'code'
-            && exists(/databases/$(database)/documents/livestreams/$(incoming().videoId))
-            && get(/databases/$(database)/documents/livestreams/$(incoming().videoId)).data.status == 'live'
-            && get(/databases/$(database)/documents/livestreams/$(incoming().videoId)).data.attendanceOpen == true
-            && get(/databases/$(database)/documents/livestreams/$(incoming().videoId)).data.codeHash != ''
-            && incoming().codeHash == get(/databases/$(database)/documents/livestreams/$(incoming().videoId)).data.codeHash
-            && incoming().pointsAwarded == get(/databases/$(database)/documents/livestreams/$(incoming().videoId)).data.pointsPerAttendance
+            && hasValidAttendanceStream(incoming().videoId, incoming().codeHash, incoming().pointsAwarded)
           )
+          || isAdmin()
         );
       allow update: if false;
       allow delete: if isValidId(recordId) && isAdmin();
@@ -608,7 +674,7 @@ service cloud.firestore {
 
     // 7. Community Notices
     match /community_notices/{noticeId} {
-      allow get: if isValidId(noticeId) && (isAdmin() || (resource != null && existing().isPublished == true));
+      allow get: if isValidId(noticeId) && ((resource != null && existing().isPublished == true) || isAdmin());
       allow list: if resource.data.isPublished == true || isAdmin();
       allow create: if isValidId(noticeId)
         && isAdmin()
@@ -626,7 +692,7 @@ service cloud.firestore {
 
     // 8. Community Polls & Subcollection Votes
     match /community_polls/{pollId} {
-      allow get: if isValidId(pollId) && (isAdmin() || (resource != null && existing().isPublished == true));
+      allow get: if isValidId(pollId) && ((resource != null && existing().isPublished == true) || isAdmin());
       allow list: if resource.data.isPublished == true || isAdmin();
       allow create: if isValidId(pollId)
         && isAdmin()
@@ -639,16 +705,15 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
-          || (
+          (
             isVerifiedUser()
             && existing().isOpen == true
             && incoming().diff(existing()).affectedKeys().hasOnly(['optionCounts', 'totalVotes', 'updatedAt'])
             && incoming().totalVotes >= existing().totalVotes
             && incoming().totalVotes <= existing().totalVotes + 1
-            && existsAfter(/databases/$(database)/documents/community_polls/$(pollId)/votes/$(request.auth.uid))
-            && getAfter(/databases/$(database)/documents/community_polls/$(pollId)/votes/$(request.auth.uid)).data.updatedAt == request.time
+            && hasMatchingPollVote(pollId)
           )
+          || isAdmin()
         );
       allow delete: if isValidId(pollId) && isAdmin();
 
@@ -660,9 +725,7 @@ service cloud.firestore {
           && isOwner(userId)
           && isValidPollVote(incoming(), userId)
           && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/community_polls/$(pollId))
-          && get(/databases/$(database)/documents/community_polls/$(pollId)).data.isOpen == true
-          && incoming().optionIndex < get(/databases/$(database)/documents/community_polls/$(pollId)).data.options.size();
+          && isPollOpenWithValidOption(pollId, incoming().optionIndex);
         allow update: if isValidId(pollId)
           && isValidId(userId)
           && isOwner(userId)
@@ -670,16 +733,14 @@ service cloud.firestore {
           && incoming().userId == existing().userId
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['optionIndex', 'updatedAt'])
-          && exists(/databases/$(database)/documents/community_polls/$(pollId))
-          && get(/databases/$(database)/documents/community_polls/$(pollId)).data.isOpen == true
-          && incoming().optionIndex < get(/databases/$(database)/documents/community_polls/$(pollId)).data.options.size();
+          && isPollOpenWithValidOption(pollId, incoming().optionIndex);
         allow delete: if isValidId(pollId) && isValidId(userId) && isAdmin();
       }
     }
 
     // 9A. Custom Badges Catalog (Admin authored, public read for active badges)
     match /custom_badges/{badgeId} {
-      allow get: if isValidId(badgeId) && (isAdmin() || (resource != null && existing().isActive == true));
+      allow get: if isValidId(badgeId) && ((resource != null && existing().isActive == true) || isAdmin());
       allow list: if resource.data.isActive == true || isAdmin();
       allow create: if isValidId(badgeId)
         && isValidCustomBadge(incoming(), badgeId)
@@ -697,8 +758,8 @@ service cloud.firestore {
 
     // 9B. User Badge Awards (Strictly Admin awarded/revoked; public display on Leaderboard/Roster/Dashboard)
     match /user_badges/{awardId} {
-      allow get: if isValidId(awardId) && (isAdmin() || (resource != null && (existing().isPublic == true || isOwner(existing().userId))));
-      allow list: if resource.data.isPublic == true || isAdmin() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+      allow get: if isValidId(awardId) && ((resource != null && (existing().isPublic == true || isOwner(existing().userId))) || isAdmin());
+      allow list: if resource.data.isPublic == true || (isVerifiedUser() && resource.data.userId == request.auth.uid) || isAdmin();
       allow create: if isValidId(awardId)
         && isValidUserBadgeAward(incoming(), awardId)
         && incoming().awardedAt == request.time

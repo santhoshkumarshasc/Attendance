@@ -476,8 +476,28 @@ async function allocateMemberSequence(): Promise<number> {
   }
 }
 
-export async function getOrCreateCurrentUser(): Promise<AppUser> {
+const inFlightUserInit = new Map<string, Promise<AppUser>>();
+
+export function getOrCreateCurrentUser(): Promise<AppUser> {
   const current = requireSignedInUser();
+  const uid = current.uid;
+  const existingTask = inFlightUserInit.get(uid);
+  if (existingTask) {
+    return existingTask;
+  }
+
+  const task = getOrCreateCurrentUserInternal(current).finally(() => {
+    if (inFlightUserInit.get(uid) === task) {
+      inFlightUserInit.delete(uid);
+    }
+  });
+  inFlightUserInit.set(uid, task);
+  return task;
+}
+
+async function getOrCreateCurrentUserInternal(
+  current: ReturnType<typeof requireSignedInUser>
+): Promise<AppUser> {
   const uid = current.uid;
   const email = current.email!.toLowerCase().slice(0, 254);
   const profileRef = doc(db, 'user_profiles', uid);
@@ -499,11 +519,11 @@ export async function getOrCreateCurrentUser(): Promise<AppUser> {
     const seq = await allocateMemberSequence();
     const rollNumber =
       typeof existingData?.rollNumber === 'string' && existingData.rollNumber
-        ? existingData.rollNumber
+        ? existingData.rollNumber.slice(0, 32)
         : formatRollNumber(seq);
     const registerNumber =
       typeof existingData?.registerNumber === 'string' && existingData.registerNumber
-        ? existingData.registerNumber
+        ? existingData.registerNumber.slice(0, 32)
         : formatRegisterNumber(seq);
     const fullName =
       typeof existingData?.fullName === 'string' && existingData.fullName.trim()
@@ -589,6 +609,11 @@ export async function getOrCreateCurrentUser(): Promise<AppUser> {
       }
       await batch.commit();
     } catch (err) {
+      // If another tab/listener created the user_profiles document concurrently, read & return it cleanly
+      const concurrentSnap = await getDoc(profileRef).catch(() => null);
+      if (concurrentSnap?.exists() && 'status' in concurrentSnap.data()) {
+        return mapUserDocToAppUser(uid, concurrentSnap.data());
+      }
       handleFirestoreError(err, OperationType.WRITE, `user_profiles/${uid}`);
     }
 
@@ -618,9 +643,15 @@ export async function getOrCreateCurrentUser(): Promise<AppUser> {
         youtubeChannelHandle: clampString(data.youtubeChannelHandle, 80),
         youtubeChannelAvatar: clampString(data.youtubeChannelAvatar, 1024),
         youtubeChannelUrl: clampString(data.youtubeChannelUrl, 512),
-        youtubeSubscriberCount: typeof data.youtubeSubscriberCount === 'number' ? data.youtubeSubscriberCount : 0,
-        points: typeof data.points === 'number' ? data.points : 0,
-        streamsAttended: typeof data.streamsAttended === 'number' ? data.streamsAttended : 0,
+        youtubeSubscriberCount:
+          typeof data.youtubeSubscriberCount === 'number' && data.youtubeSubscriberCount >= 0
+            ? Math.trunc(data.youtubeSubscriberCount)
+            : 0,
+        points: typeof data.points === 'number' && data.points >= 0 ? Math.trunc(data.points) : 0,
+        streamsAttended:
+          typeof data.streamsAttended === 'number' && data.streamsAttended >= 0
+            ? Math.trunc(data.streamsAttended)
+            : 0,
         lastAttendedVideoId: clampString(data.lastAttendedVideoId, 128),
         recentAttendanceDates: [],
         status: data.status || 'approved',
@@ -865,22 +896,30 @@ export async function linkYouTubeChannelInFirestore(channelInput: string): Promi
     );
   }
 
-  const fallbackAvatar = existingUser.photoUrl || (current.photoURL || '').slice(0, 1024);
+  const fallbackYouTubeAvatar = isRealYouTubeAvatarUrl(existingUser.youtubeChannelAvatar)
+    ? existingUser.youtubeChannelAvatar
+    : isRealYouTubeAvatarUrl(existingUser.photoUrl)
+      ? existingUser.photoUrl
+      : (current.photoURL || '').slice(0, 1024);
   const resolved = await resolvePublicYouTubeProfile(
     channelInput,
     existingUser.fullName || current.displayName || 'Member',
-    fallbackAvatar
+    fallbackYouTubeAvatar
   );
+
+  const nextPhotoUrl = resolved.avatarSynced
+    ? resolved.avatar
+    : clampString(existingUser.photoUrl || resolved.avatar, 160000);
 
   const syncedFields = {
     fullName: resolved.channelTitle,
-    photoUrl: resolved.avatar,
+    photoUrl: nextPhotoUrl,
     youtubeChannelId: resolved.channelId,
     youtubeChannelTitle: resolved.channelTitle,
     youtubeChannelHandle: resolved.handle,
     youtubeChannelAvatar: resolved.avatar,
     youtubeChannelUrl: resolved.channelUrl,
-    youtubeSubscriberCount: existingUser.youtubeSubscriberCount || 0,
+    youtubeSubscriberCount: Math.max(0, Math.trunc(existingUser.youtubeSubscriberCount || 0)),
     updatedAt: serverTimestamp(),
   };
 
@@ -925,10 +964,11 @@ export async function syncLinkedYouTubeProfileInFirestore(): Promise<{
     existingUser.youtubeChannelUrl ||
     existingUser.youtubeChannelHandle ||
     existingUser.youtubeChannelId;
-  const fallbackAvatar =
-    existingUser.youtubeChannelAvatar ||
-    existingUser.photoUrl ||
-    (current.photoURL || '').slice(0, 1024);
+  const fallbackAvatar = isRealYouTubeAvatarUrl(existingUser.youtubeChannelAvatar)
+    ? existingUser.youtubeChannelAvatar
+    : isRealYouTubeAvatarUrl(existingUser.photoUrl)
+      ? existingUser.photoUrl
+      : (current.photoURL || '').slice(0, 1024);
 
   const resolved = await resolvePublicYouTubeProfile(
     lockedTarget,
@@ -936,10 +976,14 @@ export async function syncLinkedYouTubeProfileInFirestore(): Promise<{
     fallbackAvatar
   );
 
+  const nextPhotoUrl = resolved.avatarSynced
+    ? resolved.avatar
+    : clampString(existingUser.photoUrl || resolved.avatar, 160000);
+
   // Keep youtubeChannelId / youtubeChannelHandle / youtubeChannelUrl strictly unchanged (locked)
   const syncPatch = {
     fullName: resolved.channelTitle,
-    photoUrl: resolved.avatar,
+    photoUrl: nextPhotoUrl,
     youtubeChannelTitle: resolved.channelTitle,
     youtubeChannelAvatar: resolved.avatar,
     updatedAt: serverTimestamp(),
@@ -1227,6 +1271,8 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
   const pubSnapCheck = await getDoc(publicRef).catch(() => null);
   if (!pubSnapCheck || !pubSnapCheck.exists()) {
     try {
+      const uSnapCheck = await getDoc(userRef).catch(() => null);
+      const uDoc = uSnapCheck?.exists() ? uSnapCheck.data() : null;
       await setDoc(publicRef, {
         memberId: uid,
         isPublic: true,
@@ -1246,13 +1292,17 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
         youtubeChannelUrl: clampString(user.youtubeChannelUrl || '', 512),
         youtubeSubscriberCount:
           typeof user.youtubeSubscriberCount === 'number' && user.youtubeSubscriberCount >= 0
-            ? user.youtubeSubscriberCount
+            ? Math.trunc(user.youtubeSubscriberCount)
             : 0,
-        points: 0,
-        streamsAttended: 0,
-        lastAttendedVideoId: '',
+        points:
+          typeof uDoc?.points === 'number' && uDoc.points >= 0 ? Math.trunc(uDoc.points) : 0,
+        streamsAttended:
+          typeof uDoc?.streamsAttended === 'number' && uDoc.streamsAttended >= 0
+            ? Math.trunc(uDoc.streamsAttended)
+            : 0,
+        lastAttendedVideoId: clampString(uDoc?.lastAttendedVideoId || '', 128),
         recentAttendanceDates: [],
-        status: 'approved',
+        status: typeof uDoc?.status === 'string' ? uDoc.status : 'approved',
         updatedAt: serverTimestamp(),
       });
     } catch {

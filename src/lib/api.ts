@@ -1,4 +1,4 @@
-import { auth } from './firebase';
+import { auth, formatUserFriendlyError } from './firebase';
 import {
   adminApproveAllPending,
   adminAwardCustomBadge,
@@ -277,7 +277,7 @@ export async function apiRequest<T>(
     throw new ApiError(`Unsupported operation: ${method} ${path}`, 404);
   } catch (err) {
     if (err instanceof ApiError) throw err;
-    const msg = err instanceof Error ? err.message : 'Firebase request failed.';
+    const msg = formatUserFriendlyError(err, 'Firebase request failed.');
     throw new ApiError(msg, 400);
   }
 }

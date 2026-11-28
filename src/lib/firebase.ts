@@ -103,6 +103,27 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function formatUserFriendlyError(error: unknown, fallback = 'Something went wrong. Please try again.'): string {
+  const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  if (!raw) return fallback;
+  if (raw.startsWith('{') && raw.includes('"error"')) {
+    try {
+      const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
+      const inner = typeof parsed.error === 'string' ? parsed.error : '';
+      if (inner.toLowerCase().includes('missing or insufficient permissions')) {
+        return 'Permission denied while syncing your account data. Please refresh and try again.';
+      }
+      if (inner.toLowerCase().includes('quota exceeded')) {
+        return 'Database daily quota was reached. Please try again later.';
+      }
+      if (inner) return inner;
+    } catch {
+      // Fall through to raw message
+    }
+  }
+  return raw;
+}
+
 export async function testConnection(): Promise<void> {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));

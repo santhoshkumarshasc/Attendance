@@ -7,7 +7,7 @@ import {
   signOut,
   type User as FirebaseUser,
 } from 'firebase/auth';
-import { auth, ensureAuthPersistence, googleProvider } from '../lib/firebase';
+import { auth, ensureAuthPersistence, formatUserFriendlyError, googleProvider } from '../lib/firebase';
 import {
   getOrCreateCurrentUser,
   linkYouTubeChannelInFirestore,
@@ -242,9 +242,10 @@ export function AuthProvider({
       } catch (err) {
         if (active) {
           setAuthError(
-            err instanceof Error
-              ? err.message
-              : 'Reconnecting your Firebase session — your login is still active.'
+            formatUserFriendlyError(
+              err,
+              'Reconnecting your Firebase session — your login is still active.'
+            )
           );
         }
       } finally {
@@ -281,7 +282,7 @@ export function AuthProvider({
 
       if (redirectedUser) {
         try {
-          const loadedUser = await loadFirebaseUser(true);
+          const loadedUser = await loadFirebaseUser(false);
           if (active && loadedUser) {
             if (!loadedUser.youtubeChannelId) {
               setNeedsYouTubePrompt(true);
@@ -387,7 +388,7 @@ export function AuthProvider({
       try {
         await ensureAuthPersistence();
         await signInWithPopup(auth, googleProvider);
-        const loadedUser = await loadFirebaseUser(true);
+        const loadedUser = await loadFirebaseUser(false);
         if (loadedUser) {
           if (!loadedUser.youtubeChannelId) {
             setNeedsYouTubePrompt(true);
@@ -412,7 +413,7 @@ export function AuthProvider({
             'This domain is not authorized in Firebase Authentication. Add it under Firebase Console → Authentication → Settings → Authorized domains.'
           );
         } else {
-          setAuthError(err instanceof Error ? err.message : 'Firebase sign-in failed. Please try again.');
+          setAuthError(formatUserFriendlyError(err, 'Firebase sign-in failed. Please try again.'));
         }
       } finally {
         setAuthBusy(false);
@@ -435,7 +436,7 @@ export function AuthProvider({
       } catch (err) {
         return {
           connected: false,
-          message: err instanceof Error ? err.message : 'Unable to link YouTube channel.',
+          message: formatUserFriendlyError(err, 'Unable to link YouTube channel.'),
         };
       } finally {
         setAuthBusy(false);
@@ -454,7 +455,7 @@ export function AuthProvider({
     } catch (err) {
       return {
         connected: false,
-        message: err instanceof Error ? err.message : 'Unable to sync profile from YouTube.',
+        message: formatUserFriendlyError(err, 'Unable to sync profile from YouTube.'),
       };
     } finally {
       setAuthBusy(false);
