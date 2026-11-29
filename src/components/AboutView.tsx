@@ -1,8 +1,7 @@
 import React from 'react';
 import { ExternalLink, Radio, ShieldCheck, Users } from 'lucide-react';
 import type { AppPage, LiveStatusResponse } from '../types/app';
-
-const LOGO_URL = '/assets/aistudio/image_59f0ecd8.png';
+import { BRAND_LOGO_URL as LOGO_URL } from '../lib/brandAssets';
 
 interface AboutViewProps {
   liveStatus: LiveStatusResponse | null;

@@ -19,9 +19,8 @@ import {
   subscribeToUserAttendanceForStream,
 } from '../lib/firebaseBackend';
 import { AchievementBadgeEmblem } from './AchievementBadgeEmblem';
+import { BRAND_LOGO_URL as BRAND_IMAGE_URL } from '../lib/brandAssets';
 import type { AchievementBadge, AppPage, LiveStatusResponse, LiveStream } from '../types/app';
-
-const BRAND_IMAGE_URL = '/assets/aistudio/image_59f0ecd8.png';
 
 interface LiveAttendanceViewProps {
   liveStatus: LiveStatusResponse | null;

@@ -13,6 +13,7 @@ import { AboutView } from './components/AboutView';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { YouTubeOnboardingModal } from './components/YouTubeOnboardingModal';
 import { apiRequest } from './lib/api';
+import { BRAND_LOGO_URL } from './lib/brandAssets';
 import { getLiveStatus, subscribeToPublicLivestreams } from './lib/firebaseBackend';
 import type { AppPage, AppUser, LiveStatusResponse } from './types/app';
 
@@ -170,7 +171,7 @@ function AppShell({
           <div className="md:col-span-5 space-y-3">
             <div className="flex items-center gap-3">
               <img
-                src={liveStatus?.channelInfo.channelLogo || '/assets/aistudio/image_59f0ecd8.png'}
+                src={liveStatus?.channelInfo.channelLogo || BRAND_LOGO_URL}
                 alt={liveStatus?.channelInfo.channelName || 'SodaCraftTamil'}
                 referrerPolicy="no-referrer"
                 className="w-8 h-8 rounded-xl object-cover border border-white/25"

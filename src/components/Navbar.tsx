@@ -1,9 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, LogOut, Menu, ShieldCheck, SlidersHorizontal, User as UserIcon, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { BRAND_LOGO_URL as LOGO_URL } from '../lib/brandAssets';
 import type { AppPage, LiveStatusResponse } from '../types/app';
-
-const LOGO_URL = '/assets/aistudio/image_59f0ecd8.png';
 
 interface NavbarProps {
   currentPage: AppPage;

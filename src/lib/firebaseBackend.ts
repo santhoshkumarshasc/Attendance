@@ -63,7 +63,9 @@ import type {
   YouTubeDetectionResult,
 } from '../types/app';
 
-const DEFAULT_CHANNEL_LOGO = '/assets/aistudio/image_59f0ecd8.png';
+import { BRAND_LOGO_URL } from './brandAssets';
+
+const DEFAULT_CHANNEL_LOGO = BRAND_LOGO_URL;
 const BOOTSTRAPPED_ADMIN_EMAILS = new Set([
   'rtmgamertamil@gmail.com',
   'teamsodacrafttamil@gmail.com',

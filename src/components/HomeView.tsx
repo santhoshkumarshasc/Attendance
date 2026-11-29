@@ -13,10 +13,8 @@ import {
   Users,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { BRAND_LOGO_URL as BRAND_IMAGE_URL, HERO_ARTWORK_URL } from '../lib/brandAssets';
 import type { AppPage, LiveStatusResponse } from '../types/app';
-
-const BRAND_IMAGE_URL = '/assets/aistudio/image_59f0ecd8.png';
-const HERO_ARTWORK_URL = '/assets/aistudio/1000067237-removebg-preview_932a6211.png';
 
 const HERO_BADGES = [
   { icon: Radio, label: 'Live Sync' },

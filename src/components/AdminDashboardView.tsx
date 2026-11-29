@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest, downloadAuthenticatedCsv, uploadLocalImage } from '../lib/api';
+import { BRAND_LOGO_URL } from '../lib/brandAssets';
 import { CustomBadgeEmblem, getBadgeTierCardStyle, renderBadgeIcon } from './AchievementBadgeEmblem';
 import type {
   AdminAttendanceRow,
@@ -2634,7 +2635,7 @@ export function AdminDashboardView({
               {settings.youtube_channel_name && (
                 <div className="p-3 rounded-xl bg-[#FDF4F4] border border-[#7C1826]/15 flex items-center gap-3">
                   <img
-                    src={settings.youtube_channel_logo || '/assets/aistudio/image_59f0ecd8.png'}
+                    src={settings.youtube_channel_logo || BRAND_LOGO_URL}
                     alt={settings.youtube_channel_name}
                     referrerPolicy="no-referrer"
                     className="w-10 h-10 rounded-xl object-cover border border-[#7C1826]/20"

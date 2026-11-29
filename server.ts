@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import { BRAND_LOGO_B64, HERO_ARTWORK_B64 } from './src/lib/brandAssets.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -403,6 +404,21 @@ async function fetchYouTubeChannelLiveState(params: {
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
+
+  const logoBuffer = Buffer.from(BRAND_LOGO_B64, 'base64');
+  const heroBuffer = Buffer.from(HERO_ARTWORK_B64, 'base64');
+
+  app.get('/assets/aistudio/image_59f0ecd8.png', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(logoBuffer);
+  });
+
+  app.get('/assets/aistudio/1000067237-removebg-preview_932a6211.png', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(heroBuffer);
+  });
 
   app.get('/api/youtube/detect-live', async (req: Request, res: Response) => {
     const rawChannel = typeof req.query.channel === 'string' ? req.query.channel.trim() : '';
