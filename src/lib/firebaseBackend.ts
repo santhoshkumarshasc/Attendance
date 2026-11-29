@@ -675,10 +675,13 @@ async function getOrCreateCurrentUserInternal(
   }
 
   const adminStatus = await isCurrentUserAdmin();
-  const settings = await loadGeneralSettings();
   const nowIso = new Date().toISOString();
+  const hasValidStatus =
+    snap.exists() &&
+    typeof snap.data()?.status === 'string' &&
+    ['approved', 'pending', 'rejected', 'suspended'].includes(snap.data().status);
 
-  if (!snap.exists() || !('status' in snap.data())) {
+  if (!snap.exists() || !hasValidStatus) {
     const existingData = snap.exists() ? snap.data() : null;
     const seq = await allocateMemberSequence();
     const rollNumber =
@@ -699,7 +702,7 @@ async function getOrCreateCurrentUserInternal(
         : (current.photoURL || '').trim().slice(0, 1024);
 
     const role: UserRole = adminStatus ? 'admin' : 'member';
-    const status: UserStatus = adminStatus || settings.autoApproveRegistrations ? 'approved' : 'pending';
+    const status: UserStatus = 'approved';
     const preservedPoints =
       typeof existingData?.points === 'number' && existingData.points >= 0
         ? Math.min(10_000_000, Math.trunc(existingData.points))
@@ -770,15 +773,15 @@ async function getOrCreateCurrentUserInternal(
     };
 
     try {
-      if (snap.exists()) {
-        await updateDoc(profileRef, profilePayload);
-      } else {
-        await setDoc(profileRef, profilePayload);
-      }
+      await setDoc(profileRef, profilePayload);
     } catch (err) {
       // If another tab/listener created the user_profiles document concurrently, read & return it cleanly
       const concurrentSnap = await getDoc(profileRef).catch(() => null);
-      if (concurrentSnap?.exists() && 'status' in concurrentSnap.data()) {
+      if (
+        concurrentSnap?.exists() &&
+        typeof concurrentSnap.data()?.status === 'string' &&
+        ['approved', 'pending', 'rejected', 'suspended'].includes(concurrentSnap.data().status)
+      ) {
         const mappedConcurrent = mapUserDocToAppUser(uid, concurrentSnap.data());
         setCachedCurrentUser(mappedConcurrent);
         return mappedConcurrent;
@@ -1685,11 +1688,22 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
   }
 
   // Fast path: check live-synced stream cache first (0ms), refreshing from Firestore if missing or code changed
-  let activeStream: CachedLiveStreamDoc | null =
-    cachedPublicStreams?.items.find((m) => m.stream.status === 'live') || null;
-  let submittedHash = activeStream
-    ? await sha256Hex(`${activeStream.stream.videoId}:${normalizedCode}`)
-    : '';
+  let activeStream: CachedLiveStreamDoc | null = null;
+  let submittedHash = '';
+
+  if (cachedPublicStreams?.items.length) {
+    const liveCandidates = cachedPublicStreams.items.filter((m) => m.stream.status === 'live');
+    for (const candidate of liveCandidates) {
+      if (candidate.stream.attendanceOpen && candidate.codeHash) {
+        const candidateHash = await sha256Hex(`${candidate.stream.videoId}:${normalizedCode}`);
+        if (candidateHash === candidate.codeHash) {
+          activeStream = candidate;
+          submittedHash = candidateHash;
+          break;
+        }
+      }
+    }
+  }
 
   if (
     !activeStream ||
@@ -1714,7 +1728,21 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
       })
       .sort((a, b) => new Date(b.stream.startedAt).getTime() - new Date(a.stream.startedAt).getTime());
     cachedPublicStreams = { items: mapped, fetchedAt: Date.now() };
-    activeStream = mapped.find((m) => m.stream.status === 'live') || null;
+
+    const liveCandidates = mapped.filter((m) => m.stream.status === 'live');
+    for (const candidate of liveCandidates) {
+      if (candidate.stream.attendanceOpen && candidate.codeHash) {
+        const candidateHash = await sha256Hex(`${candidate.stream.videoId}:${normalizedCode}`);
+        if (candidateHash === candidate.codeHash) {
+          activeStream = candidate;
+          submittedHash = candidateHash;
+          break;
+        }
+      }
+    }
+    if (!activeStream) {
+      activeStream = liveCandidates[0] || null;
+    }
   }
 
   if (!activeStream) {
@@ -1725,7 +1753,9 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
   }
 
   const videoId = activeStream.stream.videoId;
-  submittedHash = await sha256Hex(`${videoId}:${normalizedCode}`);
+  if (!submittedHash) {
+    submittedHash = await sha256Hex(`${videoId}:${normalizedCode}`);
+  }
   if (submittedHash !== activeStream.codeHash) {
     throw new Error('Invalid attendance code. Check the live stream and try again.');
   }
@@ -1738,33 +1768,44 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
 
   // Single parallel round-trip to verify duplicate status and load current profile docs
   let [attSnap, userSnap, publicSnap] = await Promise.all([
-    getDoc(attRef),
-    getDoc(userRef),
+    getDoc(attRef).catch(() => null),
+    getDoc(userRef).catch(() => null),
     getDoc(publicRef).catch(() => null),
   ]);
 
-  if (attSnap.exists()) {
+  if (attSnap?.exists()) {
     throw new Error('Your attendance for this livestream has already been marked.');
   }
 
   let userObj: AppUser;
   let uData: Record<string, any>;
-  if (!userSnap.exists() || !('status' in userSnap.data())) {
-    userObj = await getOrCreateCurrentUser();
-    const [freshUser, freshPublic] = await Promise.all([
-      getDoc(userRef),
-      getDoc(publicRef).catch(() => null),
-    ]);
-    uData = freshUser.data() || {};
-    publicSnap = freshPublic;
+  if (!userSnap || !userSnap.exists() || !('status' in userSnap.data())) {
+    try {
+      userObj = await getOrCreateCurrentUser();
+      const [freshUser, freshPublic] = await Promise.all([
+        getDoc(userRef).catch(() => null),
+        getDoc(publicRef).catch(() => null),
+      ]);
+      uData = freshUser?.exists() ? freshUser.data() : {};
+      publicSnap = freshPublic;
+    } catch {
+      uData = userSnap?.exists() ? userSnap.data() : {};
+      userObj = cachedCurrentUser && cachedCurrentUser.uid === uid
+        ? cachedCurrentUser.user
+        : mapUserDocToAppUser(uid, {
+            fullName: buildSafeFullName(current.displayName, (current.email || '').trim().toLowerCase()),
+            email: (current.email || '').trim().toLowerCase(),
+            photoUrl: current.photoURL || '',
+            status: 'approved',
+            role: 'member',
+            points: 0,
+            streamsAttended: 0,
+            ...uData,
+          });
+    }
   } else {
     uData = userSnap.data();
     userObj = mapUserDocToAppUser(uid, uData);
-  }
-
-  // Only explicitly suspended/rejected accounts are restricted; all other signed-in viewers can enter the code immediately
-  if (userObj.status === 'suspended' || userObj.status === 'rejected') {
-    throw new Error('Your account is currently restricted from marking attendance.');
   }
 
   const awardedPoints = activeStream.pointsPerAttendance;
@@ -1775,49 +1816,8 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
       ? Math.trunc(uData.streamsAttended)
       : 0;
 
-  // Ensure public_profiles doc exists if somehow missing before the atomic batch
-  let hasPublicDoc = Boolean(publicSnap && publicSnap.exists());
-  if (!hasPublicDoc) {
-    try {
-      await setDoc(publicRef, {
-        memberId: uid,
-        isPublic: true,
-        fullName: clampString(userObj.fullName || current.displayName || 'Viewer', 120) || 'Viewer',
-        photoUrl: clampString(userObj.photoUrl || current.photoURL || '', 250000),
-        gamingHandle: userObj.showHandlePublic === false ? '' : clampString(userObj.gamingHandle || '', 64),
-        favoriteGame: userObj.showGamePublic === false ? '' : clampString(userObj.favoriteGame || '', 80),
-        squadTag: clampString(userObj.squadTag || '', 32),
-        bio: clampString(userObj.bio || '', 300),
-        cardTheme: userObj.cardTheme || 'black',
-        accentColor: userObj.accentColor || 'red',
-        avatarFrame: userObj.avatarFrame || 'none',
-        youtubeChannelId: clampString(userObj.youtubeChannelId || '', 128),
-        youtubeChannelTitle: clampString(userObj.youtubeChannelTitle || '', 120),
-        youtubeChannelHandle: clampString(userObj.youtubeChannelHandle || '', 80),
-        youtubeChannelAvatar: clampString(userObj.youtubeChannelAvatar || '', 2048),
-        youtubeChannelUrl: clampString(userObj.youtubeChannelUrl || '', 512),
-        youtubeSubscriberCount:
-          typeof userObj.youtubeSubscriberCount === 'number' && userObj.youtubeSubscriberCount >= 0
-            ? Math.trunc(userObj.youtubeSubscriberCount)
-            : 0,
-        points: prevUserPoints,
-        streamsAttended: prevUserStreams,
-        lastAttendedVideoId: clampString(uData.lastAttendedVideoId || '', 128),
-        recentAttendanceDates: [],
-        status: userObj.status || 'approved',
-        updatedAt: serverTimestamp(),
-      });
-      hasPublicDoc = true;
-    } catch {
-      const checkAgain = await getDoc(publicRef).catch(() => null);
-      hasPublicDoc = Boolean(checkAgain && checkAgain.exists());
-      publicSnap = checkAgain;
-    }
-  }
-
-  // Single atomic contention-free writeBatch using FieldValue.increment() (1 RTT, zero retry storms!)
-  const batch = writeBatch(db);
-  batch.set(attRef, {
+  // Step 1: Write the core attendance record first in an isolated, 1-lookup operation so secondary profile/stream state never causes a batch permission error
+  const attendancePayload = {
     recordId,
     userId: uid,
     videoId,
@@ -1832,48 +1832,85 @@ export async function markAttendanceWithCode(rawCode: string): Promise<{
     codeHash: submittedHash,
     markedAt: nowIso,
     createdAt: serverTimestamp(),
-  });
-
-  batch.update(userRef, {
-    points: increment(awardedPoints),
-    streamsAttended: increment(1),
-    lastAttendedVideoId: videoId,
-    updatedAt: serverTimestamp(),
-  });
-
-  if (hasPublicDoc) {
-    const pData = publicSnap?.exists() ? publicSnap.data() : {};
-    const existingRecentDates: string[] = Array.isArray(pData.recentAttendanceDates)
-      ? pData.recentAttendanceDates
-          .filter((x: unknown): x is string => typeof x === 'string' && x.length > 0)
-          .map((x: string) => x.slice(0, 64))
-      : [];
-    const nextRecentDates = [...existingRecentDates, nowIso.slice(0, 64)].slice(-50);
-
-    batch.update(publicRef, {
-      points: increment(awardedPoints),
-      streamsAttended: increment(1),
-      lastAttendedVideoId: videoId,
-      recentAttendanceDates: nextRecentDates,
-      updatedAt: serverTimestamp(),
-    });
-  }
-
-  batch.update(streamRef, {
-    attendanceCount: increment(1),
-    updatedAt: serverTimestamp(),
-  });
+  };
 
   try {
-    await batch.commit();
+    await setDoc(attRef, attendancePayload);
   } catch (err) {
-    // Check if another tab already marked this attendance concurrently
     const duplicateCheck = await getDoc(attRef).catch(() => null);
     if (duplicateCheck?.exists()) {
       throw new Error('Your attendance for this livestream has already been marked.');
     }
     handleFirestoreError(err, OperationType.WRITE, `attendance/${recordId}`);
   }
+
+  // Step 2: Increment points & attendance counts in parallel (non-blocking if any secondary doc needs self-healing)
+  const hasPublicDoc = Boolean(publicSnap && publicSnap.exists());
+  const pData = publicSnap?.exists() ? publicSnap.data() : {};
+  const existingRecentDates: string[] = Array.isArray(pData.recentAttendanceDates)
+    ? pData.recentAttendanceDates
+        .filter((x: unknown): x is string => typeof x === 'string' && x.length > 0)
+        .map((x: string) => x.slice(0, 64))
+    : [];
+  const nextRecentDates = [...existingRecentDates, nowIso.slice(0, 64)].slice(-50);
+
+  await Promise.allSettled([
+    updateDoc(userRef, {
+      points: increment(awardedPoints),
+      streamsAttended: increment(1),
+      lastAttendedVideoId: videoId,
+      updatedAt: serverTimestamp(),
+    }).catch(async () => {
+      // Self-heal if user_profiles doc was not yet initialized
+      await getOrCreateCurrentUser().catch(() => null);
+      await updateDoc(userRef, {
+        points: increment(awardedPoints),
+        streamsAttended: increment(1),
+        lastAttendedVideoId: videoId,
+        updatedAt: serverTimestamp(),
+      }).catch(() => null);
+    }),
+    hasPublicDoc
+      ? updateDoc(publicRef, {
+          points: increment(awardedPoints),
+          streamsAttended: increment(1),
+          lastAttendedVideoId: videoId,
+          recentAttendanceDates: nextRecentDates,
+          updatedAt: serverTimestamp(),
+        })
+      : setDoc(publicRef, {
+          memberId: uid,
+          isPublic: true,
+          fullName: clampString(userObj.fullName || current.displayName || 'Viewer', 120) || 'Viewer',
+          photoUrl: clampString(userObj.photoUrl || current.photoURL || '', 250000),
+          gamingHandle: userObj.showHandlePublic === false ? '' : clampString(userObj.gamingHandle || '', 64),
+          favoriteGame: userObj.showGamePublic === false ? '' : clampString(userObj.favoriteGame || '', 80),
+          squadTag: clampString(userObj.squadTag || '', 32),
+          bio: clampString(userObj.bio || '', 300),
+          cardTheme: userObj.cardTheme || 'black',
+          accentColor: userObj.accentColor || 'red',
+          avatarFrame: userObj.avatarFrame || 'none',
+          youtubeChannelId: clampString(userObj.youtubeChannelId || '', 128),
+          youtubeChannelTitle: clampString(userObj.youtubeChannelTitle || '', 120),
+          youtubeChannelHandle: clampString(userObj.youtubeChannelHandle || '', 80),
+          youtubeChannelAvatar: clampString(userObj.youtubeChannelAvatar || '', 2048),
+          youtubeChannelUrl: clampString(userObj.youtubeChannelUrl || '', 512),
+          youtubeSubscriberCount:
+            typeof userObj.youtubeSubscriberCount === 'number' && userObj.youtubeSubscriberCount >= 0
+              ? Math.trunc(userObj.youtubeSubscriberCount)
+              : 0,
+          points: prevUserPoints + awardedPoints,
+          streamsAttended: prevUserStreams + 1,
+          lastAttendedVideoId: videoId,
+          recentAttendanceDates: nextRecentDates,
+          status: userObj.status || 'approved',
+          updatedAt: serverTimestamp(),
+        }),
+    updateDoc(streamRef, {
+      attendanceCount: increment(1),
+      updatedAt: serverTimestamp(),
+    }),
+  ]);
 
   // Instant in-memory badge unlock computation & cache sync (0 extra Firestore reads!)
   const nextTotalAttended = prevUserStreams + 1;

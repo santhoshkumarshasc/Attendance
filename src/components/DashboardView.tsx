@@ -593,7 +593,7 @@ export function DashboardView({
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 space-y-8 text-[#2B0B10]">
       {/* Direct Post-Login Current Livestream Code Entry Card */}
-      {isLive && liveStream && profile.status === 'approved' && (
+      {isLive && liveStream && (
         <div className="rounded-[28px] crimson-panel border border-white/25 text-white p-6 sm:p-8 shadow-lg">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
             <div className="lg:col-span-7 space-y-2">

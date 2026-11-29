@@ -290,9 +290,6 @@ export function AuthProvider({
         try {
           const loadedUser = await loadFirebaseUser(false);
           if (active && loadedUser) {
-            if (!loadedUser.youtubeChannelId) {
-              setNeedsYouTubePrompt(true);
-            }
             autoRouteRef.current(loadedUser);
           }
         } catch {
@@ -405,9 +402,6 @@ export function AuthProvider({
         await signInWithPopup(auth, googleProvider);
         const loadedUser = await loadFirebaseUser(false);
         if (loadedUser) {
-          if (!loadedUser.youtubeChannelId) {
-            setNeedsYouTubePrompt(true);
-          }
           if (onNavigate) {
             onNavigate('dashboard');
           } else {
