@@ -460,6 +460,8 @@ let cachedPublicNotices: { docs: CachedRawDoc[]; fetchedAt: number } | null = nu
 let cachedPublicPolls: { docs: CachedRawDoc[]; fetchedAt: number } | null = null;
 let cachedPublicAwards: { map: Map<string, UserBadgeAward[]>; fetchedAt: number } | null = null;
 let cachedUserPollVotes: { uid: string; votes: Map<string, number>; fetchedAt: number } | null = null;
+let inFlightYouTubeDetection: Promise<YouTubeDetectionResult | null> | null = null;
+const autoSyncedYouTubeUids = new Set<string>();
 let publicProfilesListenerCount = 0;
 let communityListenerCount = 0;
 
@@ -852,8 +854,75 @@ async function getOrCreateCurrentUserInternal(
     } catch {
       // Non-fatal sync
     }
-  } else if (publicSnap.data()?.status === 'pending') {
-    void updateDoc(publicRef, { status: 'approved', updatedAt: serverTimestamp() }).catch(() => null);
+  } else {
+    const pData = publicSnap.data() || {};
+    const expectedFullName =
+      clampString(data.fullName, 120) || buildSafeFullName(current.displayName, email);
+    const expectedPhotoUrl = clampString(data.photoUrl, 250000);
+    const expectedYtId = clampString(data.youtubeChannelId, 128);
+    const expectedYtTitle = clampString(data.youtubeChannelTitle, 120);
+    const expectedYtHandle = clampString(data.youtubeChannelHandle, 80);
+    const expectedYtAvatar = clampString(data.youtubeChannelAvatar, 2048);
+    const expectedYtUrl = clampString(data.youtubeChannelUrl, 512);
+    const expectedYtSubs =
+      typeof data.youtubeSubscriberCount === 'number' && data.youtubeSubscriberCount >= 0
+        ? Math.trunc(data.youtubeSubscriberCount)
+        : 0;
+    const privPoints = typeof data.points === 'number' && data.points >= 0 ? Math.trunc(data.points) : 0;
+    const pubPoints = typeof pData.points === 'number' && pData.points >= 0 ? Math.trunc(pData.points) : 0;
+    const reconciledPoints = Math.max(privPoints, pubPoints);
+    const privStreams =
+      typeof data.streamsAttended === 'number' && data.streamsAttended >= 0
+        ? Math.trunc(data.streamsAttended)
+        : 0;
+    const pubStreams =
+      typeof pData.streamsAttended === 'number' && pData.streamsAttended >= 0
+        ? Math.trunc(pData.streamsAttended)
+        : 0;
+    const reconciledStreams = Math.max(privStreams, pubStreams);
+
+    const needsPublicSync =
+      pData.status === 'pending' ||
+      pData.fullName !== expectedFullName ||
+      (expectedPhotoUrl && pData.photoUrl !== expectedPhotoUrl) ||
+      (expectedYtId && pData.youtubeChannelId !== expectedYtId) ||
+      (expectedYtTitle && pData.youtubeChannelTitle !== expectedYtTitle) ||
+      (expectedYtHandle && pData.youtubeChannelHandle !== expectedYtHandle) ||
+      (expectedYtAvatar && pData.youtubeChannelAvatar !== expectedYtAvatar) ||
+      (expectedYtUrl && pData.youtubeChannelUrl !== expectedYtUrl) ||
+      (expectedYtSubs > 0 && pData.youtubeSubscriberCount !== expectedYtSubs) ||
+      pubPoints < reconciledPoints ||
+      pubStreams < reconciledStreams;
+
+    if (needsPublicSync) {
+      const syncPublicPatch: Record<string, any> = {
+        fullName: expectedFullName,
+        photoUrl: expectedPhotoUrl || clampString(pData.photoUrl, 250000),
+        youtubeChannelId: expectedYtId || clampString(pData.youtubeChannelId, 128),
+        youtubeChannelTitle: expectedYtTitle || clampString(pData.youtubeChannelTitle, 120),
+        youtubeChannelHandle: expectedYtHandle || clampString(pData.youtubeChannelHandle, 80),
+        youtubeChannelAvatar: expectedYtAvatar || clampString(pData.youtubeChannelAvatar, 2048),
+        youtubeChannelUrl: expectedYtUrl || clampString(pData.youtubeChannelUrl, 512),
+        youtubeSubscriberCount: Math.max(
+          expectedYtSubs,
+          typeof pData.youtubeSubscriberCount === 'number' ? Math.trunc(pData.youtubeSubscriberCount) : 0
+        ),
+        points: reconciledPoints,
+        streamsAttended: reconciledStreams,
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      };
+      void updateDoc(publicRef, syncPublicPatch).catch(() => null);
+      patchCachedPublicProfile(uid, syncPublicPatch);
+    }
+
+    if (privPoints < reconciledPoints || privStreams < reconciledStreams) {
+      void updateDoc(profileRef, {
+        points: reconciledPoints,
+        streamsAttended: reconciledStreams,
+        updatedAt: serverTimestamp(),
+      }).catch(() => null);
+    }
   }
 
   const mapped = mapUserDocToAppUser(uid, { ...data, status: nextStatus });
@@ -1698,72 +1767,93 @@ export async function detectYouTubeLivestream(
   ) {
     return cachedYouTubeDetection.data;
   }
-  try {
-    const settings = await loadGeneralSettings();
-    const params = new URLSearchParams();
-    if (settings.youtubeChannelHandle) {
-      params.set('channel', settings.youtubeChannelHandle);
-    }
-    if (settings.youtubeChannelId && /^UC[a-zA-Z0-9_-]{20,28}$/.test(settings.youtubeChannelId)) {
-      params.set('channelId', settings.youtubeChannelId);
-    }
-    if (force) {
-      params.set('force', '1');
-    }
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 7000);
-    try {
-      const res = await fetch(`/api/youtube/detect-live?${params.toString()}`, {
-        signal: controller.signal,
-        headers: { Accept: 'application/json' },
-      });
-      if (!res.ok) return cachedYouTubeDetection?.data ?? null;
-      const data = (await res.json()) as YouTubeDetectionResult;
-      const valid = data && data.ok ? data : null;
-      cachedYouTubeDetection = { data: valid, fetchedAt: Date.now() };
-      return valid;
-    } finally {
-      clearTimeout(timer);
-    }
-  } catch {
-    return cachedYouTubeDetection?.data ?? null;
+  if (!force && inFlightYouTubeDetection) {
+    return inFlightYouTubeDetection;
   }
+
+  const task = (async (): Promise<YouTubeDetectionResult | null> => {
+    try {
+      const settings = await loadGeneralSettings();
+      const params = new URLSearchParams();
+      if (settings.youtubeChannelHandle) {
+        params.set('channel', settings.youtubeChannelHandle);
+      }
+      if (settings.youtubeChannelId && /^UC[a-zA-Z0-9_-]{20,28}$/.test(settings.youtubeChannelId)) {
+        params.set('channelId', settings.youtubeChannelId);
+      }
+      if (force) {
+        params.set('force', '1');
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      try {
+        const res = await fetch(`/api/youtube/detect-live?${params.toString()}`, {
+          signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        });
+        if (!res.ok) return cachedYouTubeDetection?.data ?? null;
+        const data = (await res.json()) as YouTubeDetectionResult;
+        const valid = data && data.ok ? data : null;
+        cachedYouTubeDetection = { data: valid, fetchedAt: Date.now() };
+        return valid;
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      return cachedYouTubeDetection?.data ?? null;
+    }
+  })().finally(() => {
+    if (inFlightYouTubeDetection === task) {
+      inFlightYouTubeDetection = null;
+    }
+  });
+
+  inFlightYouTubeDetection = task;
+  return task;
 }
 
 export async function getLiveStatus(options?: {
   streamsOverride?: LiveStream[];
   skipYouTubeFetch?: boolean;
 }): Promise<LiveStatusResponse> {
-  const skipYouTube = Boolean(options?.skipYouTubeFetch);
-  const cachedCountFresh =
+  const skipYouTube = Boolean(options?.skipYouTubeFetch && cachedYouTubeDetection !== null);
+  const cachedProfilesFresh =
     cachedPublicProfiles &&
     (publicProfilesListenerCount > 0 || Date.now() - cachedPublicProfiles.fetchedAt < 30_000)
-      ? cachedPublicProfiles.docs.length
-      : cachedPublicMemberCount && Date.now() - cachedPublicMemberCount.fetchedAt < 30_000
-        ? cachedPublicMemberCount.count
-        : null;
+      ? cachedPublicProfiles.docs
+      : null;
 
-  const [settings, streams, publicCount, detected] = await Promise.all([
+  const [settings, streams, publicDocs, detected] = await Promise.all([
     loadGeneralSettings(),
     options?.streamsOverride
       ? Promise.resolve(options.streamsOverride)
       : cachedPublicStreams && Date.now() - cachedPublicStreams.fetchedAt < 10_000
         ? Promise.resolve(cachedPublicStreams.items.map((m) => m.stream))
         : listLivestreams().catch(() => [] as LiveStream[]),
-    cachedCountFresh !== null
-      ? Promise.resolve(cachedCountFresh)
-      : getCachedOrFetchPublicProfiles()
-          .then((docs) => docs.length)
-          .catch(() => cachedPublicMemberCount?.count ?? 0),
+    cachedProfilesFresh !== null
+      ? Promise.resolve(cachedProfilesFresh)
+      : getCachedOrFetchPublicProfiles().catch(() => cachedPublicProfiles?.docs || []),
     skipYouTube
       ? Promise.resolve(cachedYouTubeDetection?.data ?? null)
       : detectYouTubeLivestream(false),
   ]);
 
   const firestoreLiveStream = streams.find((s) => s.status === 'live') || null;
-  const totalAttendanceMarked = streams.reduce((acc, s) => acc + (s.attendanceCount || 0), 0);
-  const registeredMembers = publicCount;
+  const streamsAttendanceSum = streams.reduce((acc, s) => acc + (s.attendanceCount || 0), 0);
+  const activePublicDocs = publicDocs.filter(
+    (d) => d.data.status !== 'suspended' && d.data.status !== 'rejected'
+  );
+  const publicProfilesAttendanceSum = activePublicDocs.reduce(
+    (acc, d) =>
+      acc +
+      (typeof d.data.streamsAttended === 'number' && d.data.streamsAttended > 0
+        ? Math.trunc(d.data.streamsAttended)
+        : 0),
+    0
+  );
+  const totalAttendanceMarked = Math.max(streamsAttendanceSum, publicProfilesAttendanceSum);
+  const registeredMembers = activePublicDocs.length || cachedPublicMemberCount?.count || 0;
 
   const channelHandle = settings.youtubeChannelHandle.startsWith('@')
     ? settings.youtubeChannelHandle
@@ -1814,6 +1904,17 @@ export async function getLiveStatus(options?: {
     youtubeAutoDetected = true;
   }
 
+  const trackedVideoIds = new Set<string>();
+  for (const s of streams) {
+    if (s.videoId) trackedVideoIds.add(s.videoId);
+  }
+  if (resolvedLiveStream?.videoId) {
+    trackedVideoIds.add(resolvedLiveStream.videoId);
+  }
+  for (const r of detected?.recentStreams || []) {
+    if (r.videoId) trackedVideoIds.add(r.videoId);
+  }
+
   return {
     configured: true,
     error: null,
@@ -1827,7 +1928,7 @@ export async function getLiveStatus(options?: {
     activeCodeExpiresAt: null,
     communityStats: {
       registeredMembers,
-      livestreamsTracked: streams.length,
+      livestreamsTracked: Math.max(streams.length, trackedVideoIds.size),
       totalAttendanceMarked,
     },
   };
@@ -1858,6 +1959,61 @@ export async function getUserAttendanceRecords(uid: string): Promise<AttendanceR
   }
 }
 
+export function subscribeToUserAttendanceRecords(
+  uid: string,
+  onChange: (records: AttendanceRecord[]) => void
+): () => void {
+  const q = query(collection(db, 'attendance'), where('userId', '==', uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows: AttendanceRecord[] = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          videoId: String(data.videoId || ''),
+          title: String(data.streamTitle || 'Livestream'),
+          streamDate: toIsoString(data.streamDate),
+          markedAt: toIsoString(data.markedAt),
+          pointsAwarded: typeof data.pointsAwarded === 'number' ? data.pointsAwarded : 10,
+          source: data.source === 'manual' ? 'manual' : 'code',
+          status: 'Verified Present',
+          youtubeUrl: String(data.youtubeUrl || ''),
+          thumbnailUrl: typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : undefined,
+        };
+      });
+      rows.sort((a, b) => new Date(b.markedAt).getTime() - new Date(a.markedAt).getTime());
+      onChange(rows.map((r, i) => ({ ...r, serialNumber: i + 1 })));
+    },
+    () => {
+      // Non-fatal
+    }
+  );
+}
+
+export function subscribeToAdminLiveCollections(onChange: () => void): () => void {
+  const unsubStreams = onSnapshot(
+    collection(db, 'livestreams'),
+    () => onChange(),
+    () => {}
+  );
+  const unsubAttendance = onSnapshot(
+    collection(db, 'attendance'),
+    () => onChange(),
+    () => {}
+  );
+  const unsubUsers = onSnapshot(
+    collection(db, 'user_profiles'),
+    () => onChange(),
+    () => {}
+  );
+  return () => {
+    unsubStreams();
+    unsubAttendance();
+    unsubUsers();
+  };
+}
+
 function computeAttendanceStreak(userRecords: AttendanceRecord[], allStreams: LiveStream[]): number {
   if (userRecords.length === 0) return 0;
   if (allStreams.length === 0) return userRecords.length;
@@ -1875,7 +2031,7 @@ function computeAttendanceStreak(userRecords: AttendanceRecord[], allStreams: Li
 
 export async function getDashboardData(): Promise<DashboardResponse> {
   const currentUid = auth.currentUser?.uid;
-  const user =
+  let user =
     currentUid && cachedCurrentUser?.uid === currentUid
       ? cachedCurrentUser.user
       : await getOrCreateCurrentUser();
@@ -1891,11 +2047,71 @@ export async function getDashboardData(): Promise<DashboardResponse> {
   const alreadyMarkedCurrent = Boolean(
     activeStream && records.some((r) => r.videoId === activeStream.videoId)
   );
+
+  const verifiedPoints = records.reduce(
+    (acc, r) =>
+      acc + (typeof r.pointsAwarded === 'number' && r.pointsAwarded > 0 ? Math.trunc(r.pointsAwarded) : 10),
+    0
+  );
   const totalAttended = records.length;
-  const totalPoints = user.points;
+  const totalPoints = Math.max(user.points || 0, verifiedPoints);
+
+  // Reconcile user_profiles and public_profiles if verified attendance records exceed stored profile totals
+  if (user.points < totalPoints || totalAttended > 0) {
+    const recentDates = records
+      .map((r) => r.markedAt.slice(0, 64))
+      .sort()
+      .slice(-50);
+    const latestVideoId = records[0]?.videoId || '';
+
+    if (user.points < totalPoints) {
+      user = { ...user, points: totalPoints };
+      setCachedCurrentUser(user);
+      void updateDoc(doc(db, 'user_profiles', user.id), {
+        points: totalPoints,
+        streamsAttended: totalAttended,
+        ...(latestVideoId ? { lastAttendedVideoId: latestVideoId } : {}),
+        updatedAt: serverTimestamp(),
+      }).catch(() => null);
+    }
+
+    const cachedPub = cachedPublicProfiles?.docs.find((d) => d.id === user.id)?.data;
+    const pubPoints = typeof cachedPub?.points === 'number' ? cachedPub.points : -1;
+    const pubStreams = typeof cachedPub?.streamsAttended === 'number' ? cachedPub.streamsAttended : -1;
+    if (pubPoints < totalPoints || pubStreams < totalAttended) {
+      const pubPatch: Record<string, any> = {
+        points: totalPoints,
+        streamsAttended: totalAttended,
+        ...(latestVideoId ? { lastAttendedVideoId: latestVideoId } : {}),
+        recentAttendanceDates: recentDates,
+        updatedAt: serverTimestamp(),
+      };
+      void updateDoc(doc(db, 'public_profiles', user.id), pubPatch).catch(() => null);
+      patchCachedPublicProfile(user.id, {
+        points: totalPoints,
+        streamsAttended: totalAttended,
+        ...(latestVideoId ? { lastAttendedVideoId: latestVideoId } : {}),
+        recentAttendanceDates: recentDates,
+      });
+    }
+  }
+
+  // Auto-refresh linked YouTube channel metadata once per session if subscriber count or real channel ID is missing
+  if (
+    (user.youtubeChannelHandle || user.youtubeChannelId) &&
+    !autoSyncedYouTubeUids.has(user.id) &&
+    ((user.youtubeSubscriberCount || 0) === 0 ||
+      Boolean(user.youtubeChannelId && user.youtubeChannelId.startsWith('yt_')) ||
+      !isRealYouTubeAvatarUrl(user.youtubeChannelAvatar))
+  ) {
+    autoSyncedYouTubeUids.add(user.id);
+    void syncLinkedYouTubeProfileInFirestore().catch(() => null);
+  }
+
   const streak = computeAttendanceStreak(records, streams);
+  const denominator = Math.max(streams.length, totalAttended);
   const attendancePercentage =
-    streams.length > 0 ? Math.min(100, Math.round((totalAttended / streams.length) * 100)) : 0;
+    denominator > 0 ? Math.min(100, Math.round((totalAttended / denominator) * 100)) : 0;
 
   return {
     user,

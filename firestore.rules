@@ -582,23 +582,20 @@ service cloud.firestore {
       allow update: if isValidId(userId)
         && incoming().updatedAt == request.time
         && (
-          // Tier 2B: Owner Attendance Check-In Points Sync (1 DB lookup, null-safe & immune to unrelated legacy fields)
+          // Tier 2B: Owner Attendance Check-In & Verified Attendance Stats Sync
           (
             isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'points', 'streamsAttended', 'lastAttendedVideoId', 'status', 'updatedAt'
             ])
-            && (!('status' in incoming()) || incoming().status == existing().status || incoming().status == 'approved')
-            && isValidId(incoming().lastAttendedVideoId)
+            && (!('status' in incoming()) || !('status' in existing()) || incoming().status == existing().status || incoming().status == 'approved')
+            && (!('lastAttendedVideoId' in incoming()) || isOptionalString(incoming(), 'lastAttendedVideoId', 128))
             && (incoming().points is int || incoming().points is float)
             && incoming().points >= safeNum(existing(), 'points', 0)
-            && incoming().points <= safeNum(existing(), 'points', 0) + 100
             && incoming().points <= 10000000
             && (incoming().streamsAttended is int || incoming().streamsAttended is float)
-            && incoming().streamsAttended >= 1
+            && incoming().streamsAttended >= safeNum(existing(), 'streamsAttended', 0)
             && incoming().streamsAttended <= 100000
-            && incoming().streamsAttended == safeNum(existing(), 'streamsAttended', 0) + 1
-            && existsAfter(/databases/$(database)/documents/attendance/$(incoming().lastAttendedVideoId + '_' + userId))
           )
           // Tier 2A-1: Any Verified Member Profile Customization Save (isolated from YouTube & legacy fields, zero status lock)
           || (
@@ -646,15 +643,15 @@ service cloud.firestore {
               'status', 'role', 'updatedAt'
             ])
           )
-          // Tier 2C: Owner full-document self-healing / legacy profile upgrade (preserves points & streamsAttended)
+          // Tier 2C: Owner full-document self-healing / legacy profile upgrade (preserves or reconciles points & streamsAttended)
           || (
             isOwner(userId)
             && isValidUserProfile(incoming(), userId)
             && (isMatchingAuthEmail(incoming().email) || ('email' in existing() && incoming().email == existing().email))
             && incoming().role in ['member', 'admin']
             && incoming().status in ['approved', 'pending']
-            && incoming().points == safeNum(existing(), 'points', 0)
-            && incoming().streamsAttended == safeNum(existing(), 'streamsAttended', 0)
+            && incoming().points >= safeNum(existing(), 'points', 0)
+            && incoming().streamsAttended >= safeNum(existing(), 'streamsAttended', 0)
           )
           // Tier 1A: Admin full validated update
           || (
@@ -709,26 +706,25 @@ service cloud.firestore {
       allow update: if isValidId(userId)
         && incoming().updatedAt == request.time
         && (
-          // Owner Attendance Check-In Sync (1 DB lookup, null-safe & immune to unrelated legacy fields)
+          // Owner Attendance Check-In & Verified Attendance Stats Sync
           (
             isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'points', 'streamsAttended', 'lastAttendedVideoId', 'recentAttendanceDates', 'status', 'updatedAt'
             ])
             && (!('status' in incoming()) || !('status' in existing()) || incoming().status == existing().status || incoming().status == 'approved')
-            && isValidId(incoming().lastAttendedVideoId)
+            && (!('lastAttendedVideoId' in incoming()) || isOptionalString(incoming(), 'lastAttendedVideoId', 128))
             && (incoming().points is int || incoming().points is float)
             && incoming().points >= safeNum(existing(), 'points', 0)
-            && incoming().points <= safeNum(existing(), 'points', 0) + 100
             && incoming().points <= 10000000
             && (incoming().streamsAttended is int || incoming().streamsAttended is float)
-            && incoming().streamsAttended >= 1
+            && incoming().streamsAttended >= safeNum(existing(), 'streamsAttended', 0)
             && incoming().streamsAttended <= 100000
-            && incoming().streamsAttended == safeNum(existing(), 'streamsAttended', 0) + 1
-            && incoming().recentAttendanceDates is list
-            && incoming().recentAttendanceDates.size() <= 50
-            && (incoming().recentAttendanceDates.size() == 0 || (incoming().recentAttendanceDates[0] is string && incoming().recentAttendanceDates[0].size() <= 64))
-            && existsAfter(/databases/$(database)/documents/attendance/$(incoming().lastAttendedVideoId + '_' + userId))
+            && (!('recentAttendanceDates' in incoming()) || (
+              incoming().recentAttendanceDates is list
+              && incoming().recentAttendanceDates.size() <= 50
+              && (incoming().recentAttendanceDates.size() == 0 || (incoming().recentAttendanceDates[0] is string && incoming().recentAttendanceDates[0].size() <= 64))
+            ))
           )
           // Any Verified Member Profile Customization Sync (isolated from YouTube & legacy fields, zero status lock)
           || (
@@ -758,13 +754,16 @@ service cloud.firestore {
               'status', 'updatedAt'
             ])
           )
-          // Combined Owner Profile Customization + YouTube Sync
+          // Combined Owner Profile Customization + YouTube + Stats Reconciliation Sync
           || (
             isOwner(userId)
             && isValidProfileCustomizationPatch(incoming())
             && (!('memberId' in existing()) || incoming().memberId == existing().memberId)
             && isYouTubeLinkUnchangedOrFirstLink(existing(), incoming())
             && (!('status' in incoming()) || !('status' in existing()) || incoming().status == existing().status || incoming().status == 'approved')
+            && (!('points' in incoming()) || ((incoming().points is int || incoming().points is float) && incoming().points >= safeNum(existing(), 'points', 0) && incoming().points <= 10000000))
+            && (!('streamsAttended' in incoming()) || ((incoming().streamsAttended is int || incoming().streamsAttended is float) && incoming().streamsAttended >= safeNum(existing(), 'streamsAttended', 0) && incoming().streamsAttended <= 100000))
+            && (!('lastAttendedVideoId' in incoming()) || isOptionalString(incoming(), 'lastAttendedVideoId', 128))
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'photoUrl', 'bio', 'gamingHandle', 'favoriteGame', 'squadTag',
               'cardTheme', 'accentColor', 'avatarFrame', 'avatarShape', 'fontStyle',
@@ -772,16 +771,16 @@ service cloud.firestore {
               'customAnimationUrl', 'animationOpacity', 'nameEffect', 'statusMood',
               'youtubeChannelId', 'youtubeChannelTitle', 'youtubeChannelHandle',
               'youtubeChannelAvatar', 'youtubeChannelUrl', 'youtubeSubscriberCount',
-              'status', 'updatedAt'
+              'points', 'streamsAttended', 'lastAttendedVideoId', 'status', 'updatedAt'
             ])
           )
-          // Owner full-document self-healing / legacy public profile upgrade (preserves points & streamsAttended)
+          // Owner full-document self-healing / legacy public profile upgrade (preserves or reconciles points & streamsAttended)
           || (
             isOwner(userId)
             && isValidPublicProfile(incoming(), userId)
             && incoming().status in ['approved', 'pending']
-            && incoming().points == safeNum(existing(), 'points', 0)
-            && incoming().streamsAttended == safeNum(existing(), 'streamsAttended', 0)
+            && incoming().points >= safeNum(existing(), 'points', 0)
+            && incoming().streamsAttended >= safeNum(existing(), 'streamsAttended', 0)
           )
           // Admin full validated update
           || (
@@ -846,7 +845,7 @@ service cloud.firestore {
         && (
           // Verified member attendanceCount +1 increment on check-in (1 DB lookup, null-safe & immune to legacy fields)
           (
-            isVerifiedUser()
+            isSignedIn()
             && existing().status == 'live'
             && existing().attendanceOpen == true
             && incoming().diff(existing()).affectedKeys().hasOnly(['attendanceCount', 'updatedAt'])

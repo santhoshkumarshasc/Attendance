@@ -94,7 +94,37 @@ export function LiveAttendanceView({
     }
   };
 
-  const filteredPastStreams = pastStreams.filter((s) =>
+  const mergedPastStreams = React.useMemo(() => {
+    const byId = new Map<string, LiveStream>();
+    for (const s of pastStreams) {
+      if (s.videoId) byId.set(s.videoId, s);
+    }
+    if (liveStream?.videoId && !byId.has(liveStream.videoId)) {
+      byId.set(liveStream.videoId, liveStream);
+    }
+    for (const yt of liveStatus?.recentYouTubeStreams || []) {
+      if (!yt.videoId || byId.has(yt.videoId)) continue;
+      byId.set(yt.videoId, {
+        videoId: yt.videoId,
+        title: yt.title,
+        thumbnailUrl: yt.thumbnailUrl,
+        channelId: liveStatus?.channelInfo.channelId || '',
+        channelName,
+        channelLogo,
+        youtubeUrl: yt.youtubeUrl,
+        startedAt: liveStatus?.lastCheckedAt || new Date().toISOString(),
+        endedAt: liveStatus?.lastCheckedAt || null,
+        status: 'ended',
+        attendanceOpen: false,
+        attendanceCount: 0,
+      });
+    }
+    return Array.from(byId.values()).sort(
+      (a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime()
+    );
+  }, [pastStreams, liveStream, liveStatus?.recentYouTubeStreams, liveStatus?.channelInfo.channelId, liveStatus?.lastCheckedAt, channelName, channelLogo]);
+
+  const filteredPastStreams = mergedPastStreams.filter((s) =>
     streamSearch.trim() ? s.title.toLowerCase().includes(streamSearch.trim().toLowerCase()) : true
   );
 

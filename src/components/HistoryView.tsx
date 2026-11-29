@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Download, Search } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest, downloadAuthenticatedCsv } from '../lib/api';
+import { subscribeToUserAttendanceRecords } from '../lib/firebaseBackend';
 import type { AttendanceRecord } from '../types/app';
 
 export function HistoryView() {
@@ -23,19 +24,36 @@ export function HistoryView() {
     return params.toString();
   }, [search, fromDate, toDate, sort]);
 
+  const fetchHistory = useCallback(
+    (silent = false) => {
+      if (!user || !firebaseUser) {
+        setLoading(false);
+        return;
+      }
+      if (!silent) setLoading(true);
+      apiRequest<{ records: AttendanceRecord[] }>(`/api/attendance/history?${buildQuery()}`, {
+        requireAuth: true,
+      })
+        .then((res) => setRecords(res.records))
+        .catch(() => {})
+        .finally(() => {
+          if (!silent) setLoading(false);
+        });
+    },
+    [user, firebaseUser, buildQuery]
+  );
+
   useEffect(() => {
-    if (!user || !firebaseUser) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    apiRequest<{ records: AttendanceRecord[] }>(`/api/attendance/history?${buildQuery()}`, {
-      requireAuth: true,
-    })
-      .then((res) => setRecords(res.records))
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [user, firebaseUser?.uid, buildQuery]);
+    fetchHistory(false);
+  }, [fetchHistory]);
+
+  useEffect(() => {
+    if (!firebaseUser?.uid) return;
+    const unsub = subscribeToUserAttendanceRecords(firebaseUser.uid, () => {
+      fetchHistory(true);
+    });
+    return () => unsub();
+  }, [firebaseUser?.uid, fetchHistory]);
 
   const handleDownloadReport = async () => {
     setDownloading(true);

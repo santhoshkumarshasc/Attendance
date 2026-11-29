@@ -14,7 +14,12 @@ import { AdminDashboardView } from './components/AdminDashboardView';
 import { YouTubeOnboardingModal } from './components/YouTubeOnboardingModal';
 import { apiRequest } from './lib/api';
 import { BRAND_LOGO_URL } from './lib/brandAssets';
-import { getLiveStatus, PRIMARY_ADMIN_EMAIL, subscribeToPublicLivestreams } from './lib/firebaseBackend';
+import {
+  getLiveStatus,
+  PRIMARY_ADMIN_EMAIL,
+  subscribeToPublicLivestreams,
+  subscribeToPublicProfilesChanges,
+} from './lib/firebaseBackend';
 import type { AppPage, AppUser, LiveStatusResponse } from './types/app';
 
 function AppShell({
@@ -338,8 +343,15 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    const unsubscribe = subscribeToPublicLivestreams((streams) => {
+    const unsubStreams = subscribeToPublicLivestreams((streams) => {
       void getLiveStatus({ streamsOverride: streams, skipYouTubeFetch: true })
+        .then((fastStatus) => {
+          if (active) setLiveStatus(fastStatus);
+        })
+        .catch(() => {});
+    });
+    const unsubProfiles = subscribeToPublicProfilesChanges(() => {
+      void getLiveStatus({ skipYouTubeFetch: true })
         .then((fastStatus) => {
           if (active) setLiveStatus(fastStatus);
         })
@@ -351,7 +363,8 @@ export default function App() {
     }, 30_000);
     return () => {
       active = false;
-      unsubscribe();
+      unsubStreams();
+      unsubProfiles();
       clearInterval(timer);
     };
   }, [fetchLiveStatus]);

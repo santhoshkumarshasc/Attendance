@@ -37,6 +37,10 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
 import {
+  subscribeToPublicLivestreams,
+  subscribeToUserAttendanceRecords,
+} from '../lib/firebaseBackend';
+import {
   ACCENT_STYLES,
   ANIMATION_OPTIONS,
   AVATAR_FRAME_OPTIONS,
@@ -186,7 +190,7 @@ export function DashboardView({
     };
   }, []);
 
-  const loadDashboard = (silent = false) => {
+  const loadDashboard = React.useCallback((silent = false) => {
     if (!user || !firebaseUser) {
       setLoading(false);
       return;
@@ -198,11 +202,25 @@ export function DashboardView({
       .finally(() => {
         if (!silent) setLoading(false);
       });
-  };
+  }, [user, firebaseUser]);
 
   useEffect(() => {
     loadDashboard(Boolean(data && data.user.id === firebaseUser?.uid));
-  }, [user?.id, user?.points, firebaseUser?.uid]);
+  }, [user?.id, user?.points, firebaseUser?.uid, loadDashboard]);
+
+  useEffect(() => {
+    if (!firebaseUser?.uid) return;
+    const unsubAtt = subscribeToUserAttendanceRecords(firebaseUser.uid, () => {
+      loadDashboard(true);
+    });
+    const unsubStreams = subscribeToPublicLivestreams(() => {
+      loadDashboard(true);
+    });
+    return () => {
+      unsubAtt();
+      unsubStreams();
+    };
+  }, [firebaseUser?.uid, loadDashboard]);
 
   useEffect(() => {
     if (!user) return;

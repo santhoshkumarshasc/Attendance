@@ -28,6 +28,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { apiRequest, downloadAuthenticatedCsv, uploadLocalImage } from '../lib/api';
 import { BRAND_LOGO_URL } from '../lib/brandAssets';
+import { subscribeToAdminLiveCollections } from '../lib/firebaseBackend';
 import { CustomBadgeEmblem, getBadgeTierCardStyle, renderBadgeIcon } from './AchievementBadgeEmblem';
 import type {
   AdminAttendanceRow,
@@ -209,6 +210,28 @@ export function AdminDashboardView({
     void loadLivestreams().catch(() => {});
     void loadUsers().catch(() => {});
   }, [user, firebaseUser?.uid, loadOverview, loadLivestreams, loadUsers]);
+
+  useEffect(() => {
+    if (!user || !firebaseUser || user.role !== 'admin') return;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsub = subscribeToAdminLiveCollections(() => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void loadOverview().catch(() => {});
+        void loadLivestreams().catch(() => {});
+        if (tab === 'users' || tab === 'attendance' || tab === 'badges') {
+          void loadUsers().catch(() => {});
+        }
+        if (tab === 'attendance') {
+          void loadAttendance().catch(() => {});
+        }
+      }, 250);
+    });
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      unsub();
+    };
+  }, [user, firebaseUser?.uid, tab, loadOverview, loadLivestreams, loadUsers, loadAttendance]);
 
   useEffect(() => {
     if (!user || !firebaseUser || user.role !== 'admin') return;
