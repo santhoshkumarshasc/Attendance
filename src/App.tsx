@@ -14,7 +14,7 @@ import { AdminDashboardView } from './components/AdminDashboardView';
 import { YouTubeOnboardingModal } from './components/YouTubeOnboardingModal';
 import { apiRequest } from './lib/api';
 import { BRAND_LOGO_URL } from './lib/brandAssets';
-import { getLiveStatus, subscribeToPublicLivestreams } from './lib/firebaseBackend';
+import { getLiveStatus, PRIMARY_ADMIN_EMAIL, subscribeToPublicLivestreams } from './lib/firebaseBackend';
 import type { AppPage, AppUser, LiveStatusResponse } from './types/app';
 
 function AppShell({
@@ -44,8 +44,17 @@ function AppShell({
     signInWithGoogleRedirect,
   } = useAuth();
 
+  const isExclusiveAdmin =
+    Boolean(user && user.role === 'admin' && user.email.toLowerCase().trim() === PRIMARY_ADMIN_EMAIL);
+
   useEffect(() => {
-    if (!user || !firebaseUser || user.role !== 'admin') return;
+    if (!authLoading && currentPage === 'admin' && !isExclusiveAdmin) {
+      onNavigate(user ? 'dashboard' : 'home');
+    }
+  }, [authLoading, currentPage, isExclusiveAdmin, user, onNavigate]);
+
+  useEffect(() => {
+    if (!user || !firebaseUser || !isExclusiveAdmin) return;
     let cancelled = false;
     const syncYouTube = async () => {
       try {
@@ -68,7 +77,7 @@ function AppShell({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [user?.id, user?.role, firebaseUser?.uid, onRefreshLive]);
+  }, [user?.id, isExclusiveAdmin, firebaseUser?.uid, onRefreshLive]);
 
   const handleProfileNav = () => {
     if (!user) {
@@ -148,12 +157,12 @@ function AppShell({
         {currentPage === 'community' && <CommunityView onNavigate={onNavigate} />}
         {currentPage === 'about' && <AboutView liveStatus={liveStatus} onNavigate={onNavigate} />}
         {currentPage === 'admin' &&
-          (user?.role === 'admin' ? (
+          (isExclusiveAdmin ? (
             <AdminDashboardView onRefreshGlobalLive={onRefreshLive} />
           ) : authLoading ? (
             <div className="max-w-3xl mx-auto px-4 py-20 text-center">
               <div className="crimson-card rounded-[28px] p-8 text-sm font-semibold text-[#6E1420]">
-                Restoring your admin session...
+                Restoring your session...
               </div>
             </div>
           ) : (

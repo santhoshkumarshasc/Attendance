@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, LogOut, Menu, ShieldCheck, SlidersHorizontal, User as UserIcon, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { BRAND_LOGO_URL as LOGO_URL } from '../lib/brandAssets';
+import { PRIMARY_ADMIN_EMAIL } from '../lib/firebaseBackend';
 import type { AppPage, LiveStatusResponse } from '../types/app';
 
 interface NavbarProps {
@@ -36,6 +37,8 @@ export function Navbar({
   const attendanceOpen = Boolean(liveStatus?.liveStream?.attendanceOpen);
   const channelLogo = liveStatus?.channelInfo.channelLogo || LOGO_URL;
   const channelName = liveStatus?.channelInfo.channelName || 'SodaCraftTamil';
+  const isExclusiveAdmin =
+    Boolean(user && user.role === 'admin' && user.email.toLowerCase().trim() === PRIMARY_ADMIN_EMAIL);
 
   const handleNav = (page: AppPage) => {
     onNavigate(page);
@@ -211,7 +214,7 @@ export function Navbar({
                     <UserIcon className="w-3.5 h-3.5 text-[#7C1826]" />
                     <span>Attendance History</span>
                   </button>
-                  {user.role === 'admin' && (
+                  {isExclusiveAdmin && (
                     <button
                       type="button"
                       onClick={() => handleNav('admin')}
@@ -291,7 +294,7 @@ export function Navbar({
               >
                 Attendance History
               </button>
-              {user.role === 'admin' && (
+              {isExclusiveAdmin && (
                 <button
                   type="button"
                   onClick={() => handleNav('admin')}

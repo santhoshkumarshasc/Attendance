@@ -3419,14 +3419,16 @@ export function AdminDashboardView({
 
             <div>
               <label className="block text-xs font-bold uppercase text-[#6E1420] mb-1">Role</label>
-              <select
-                value={editRole}
-                onChange={(e) => setEditRole(e.target.value as 'member' | 'admin')}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#7C1826]/20 text-[#2B0B10] text-sm focus:outline-none focus:border-[#7C1826]"
-              >
-                <option value="member">Member</option>
-                <option value="admin">Administrator</option>
-              </select>
+              <div className="w-full px-3.5 py-2.5 rounded-xl bg-[#FDF4F4] border border-[#7C1826]/15 text-[#2B0B10] text-sm font-semibold flex items-center justify-between">
+                <span>
+                  {editingUser.email.toLowerCase().trim() === 'teamsodacrafttamil@gmail.com'
+                    ? 'Administrator (Channel Owner)'
+                    : 'Member'}
+                </span>
+                <span className="text-[11px] text-[#6E1420]/70 font-normal">
+                  Admin locked to teamsodacrafttamil@gmail.com
+                </span>
+              </div>
             </div>
 
             <div className="flex justify-end gap-2 pt-2">

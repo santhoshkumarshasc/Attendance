@@ -12,6 +12,7 @@ import {
   clearClientSessionCaches,
   getOrCreateCurrentUser,
   linkYouTubeChannelInFirestore,
+  PRIMARY_ADMIN_EMAIL,
   subscribeToCurrentUserProfile,
   syncLinkedYouTubeProfileInFirestore,
   updateCurrentUserProfile,
@@ -30,6 +31,12 @@ interface CachedSessionPayload {
   savedAt: number;
 }
 
+function normalizeUserAdminRole(user: AppUser): AppUser {
+  const email = (user.email || '').toLowerCase().trim();
+  const role = email === PRIMARY_ADMIN_EMAIL ? 'admin' : 'member';
+  return user.role === role ? user : { ...user, role };
+}
+
 function readCachedSession(): CachedSessionPayload | null {
   try {
     const raw =
@@ -40,9 +47,10 @@ function readCachedSession(): CachedSessionPayload | null {
     if (!parsed?.uid || !parsed?.user?.id || parsed.user.id !== parsed.uid) {
       return null;
     }
+    const normalizedUser = normalizeUserAdminRole(parsed.user as AppUser);
     return {
       uid: parsed.uid,
-      user: parsed.user as AppUser,
+      user: normalizedUser,
       savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
     };
   } catch {
@@ -50,7 +58,8 @@ function readCachedSession(): CachedSessionPayload | null {
   }
 }
 
-function writeCachedSession(user: AppUser): void {
+function writeCachedSession(rawUser: AppUser): void {
+  const user = normalizeUserAdminRole(rawUser);
   const payload: CachedSessionPayload = {
     uid: user.id,
     user,

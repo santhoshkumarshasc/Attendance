@@ -66,11 +66,8 @@ import type {
 import { BRAND_LOGO_URL } from './brandAssets';
 
 const DEFAULT_CHANNEL_LOGO = BRAND_LOGO_URL;
-const BOOTSTRAPPED_ADMIN_EMAILS = new Set([
-  'rtmgamertamil@gmail.com',
-  'teamsodacrafttamil@gmail.com',
-  'gitsmesk@gmail.com',
-]);
+export const PRIMARY_ADMIN_EMAIL = 'teamsodacrafttamil@gmail.com';
+const BOOTSTRAPPED_ADMIN_EMAILS = new Set([PRIMARY_ADMIN_EMAIL]);
 
 export interface ProfileCustomizationPayload {
   fullName: string;
@@ -308,9 +305,8 @@ export function computeAchievements(
 }
 
 function mapUserDocToAppUser(uid: string, data: Record<string, any>): AppUser {
-  const email = typeof data.email === 'string' ? data.email.toLowerCase() : '';
-  const role: UserRole =
-    data.role === 'admin' || BOOTSTRAPPED_ADMIN_EMAILS.has(email) ? 'admin' : 'member';
+  const email = typeof data.email === 'string' ? data.email.toLowerCase().trim() : '';
+  const role: UserRole = BOOTSTRAPPED_ADMIN_EMAILS.has(email) ? 'admin' : 'member';
   const status: UserStatus =
     data.status === 'pending' ||
     data.status === 'approved' ||
@@ -399,13 +395,7 @@ function requireSignedInUser() {
 async function isCurrentUserAdmin(): Promise<boolean> {
   const current = auth.currentUser;
   if (!current || !current.email || !current.emailVerified) return false;
-  if (BOOTSTRAPPED_ADMIN_EMAILS.has(current.email.toLowerCase())) return true;
-  try {
-    const adminSnap = await getDoc(doc(db, 'admins', current.uid));
-    return adminSnap.exists();
-  } catch {
-    return false;
-  }
+  return BOOTSTRAPPED_ADMIN_EMAILS.has(current.email.toLowerCase().trim());
 }
 
 async function requireAdminActor() {
@@ -804,11 +794,15 @@ async function getOrCreateCurrentUserInternal(
     return createdUser;
   }
 
-  // Ensure public_profiles doc exists for existing users and auto-upgrade any legacy 'pending' member status to 'approved'
+  // Ensure public_profiles doc exists for existing users, auto-upgrade legacy 'pending' status, and sync exclusive admin role
   const data = snap.data();
   const nextStatus: UserStatus = data.status === 'pending' ? 'approved' : (data.status || 'approved');
-  if (data.status === 'pending') {
-    void updateDoc(profileRef, { status: 'approved', updatedAt: serverTimestamp() }).catch(() => null);
+  const expectedRole: UserRole = BOOTSTRAPPED_ADMIN_EMAILS.has(email) ? 'admin' : 'member';
+  if (data.status === 'pending' || data.role !== expectedRole) {
+    const healPatch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (data.status === 'pending') healPatch.status = 'approved';
+    if (data.role !== expectedRole) healPatch.role = expectedRole;
+    void updateDoc(profileRef, healPatch).catch(() => null);
   }
 
   const publicSnap = await getDoc(publicRef).catch(() => null);
@@ -2454,7 +2448,18 @@ export async function getAdminUsers(params?: { search?: string; status?: string 
     handleFirestoreError(err, OperationType.LIST, 'user_profiles');
   }
 
-  let users = snap.docs.map((d) => mapUserDocToAppUser(d.id, d.data()));
+  let users = snap.docs.map((d) => {
+    const raw = d.data();
+    const rawEmail = typeof raw.email === 'string' ? raw.email.toLowerCase().trim() : '';
+    const expectedRole: UserRole = BOOTSTRAPPED_ADMIN_EMAILS.has(rawEmail) ? 'admin' : 'member';
+    if (raw.role !== expectedRole) {
+      void updateDoc(doc(db, 'user_profiles', d.id), {
+        role: expectedRole,
+        updatedAt: serverTimestamp(),
+      }).catch(() => null);
+    }
+    return mapUserDocToAppUser(d.id, raw);
+  });
   if (params?.status && params.status !== 'all') {
     users = users.filter((u) => u.status === params.status);
   }
@@ -2623,9 +2628,10 @@ export async function adminUpdateUser(
     profileUpdates.status = patch.status;
     publicUpdates.status = patch.status;
   }
-  if (patch.role !== undefined) {
-    profileUpdates.role = patch.role;
-  }
+  const targetEmail = typeof existing.email === 'string' ? existing.email.toLowerCase().trim() : '';
+  const enforcedRole: UserRole = BOOTSTRAPPED_ADMIN_EMAILS.has(targetEmail) ? 'admin' : 'member';
+  profileUpdates.role = enforcedRole;
+
   if (patch.unlinkYouTube) {
     const clearedYt = {
       youtubeChannelId: '',
@@ -2639,44 +2645,22 @@ export async function adminUpdateUser(
     Object.assign(publicUpdates, clearedYt);
   }
 
-  const [pubSnap, adminSnap] = await Promise.all([
-    getDoc(publicRef),
-    patch.role !== undefined ? getDoc(doc(db, 'admins', userId)) : Promise.resolve(null),
-  ]);
-
-  const batch = writeBatch(db);
-  batch.update(userRef, profileUpdates);
-  if (pubSnap.exists() && Object.keys(publicUpdates).length > 1) {
-    batch.update(publicRef, publicUpdates);
-  }
-
-  if (patch.role === 'admin') {
-    const adminEmail = String(existing.email || 'admin@sodacrafttamil.local').slice(0, 254);
-    if (adminSnap?.exists()) {
-      const existingAdmin = adminSnap.data();
-      const adminPatch: Record<string, unknown> = { email: adminEmail };
-      if (!existingAdmin.uid) adminPatch.uid = userId;
-      if (!(existingAdmin.grantedAt instanceof Timestamp)) adminPatch.grantedAt = serverTimestamp();
-      batch.update(doc(db, 'admins', userId), adminPatch);
-    } else {
-      batch.set(doc(db, 'admins', userId), {
-        uid: userId,
-        email: adminEmail,
-        grantedAt: serverTimestamp(),
-      });
-    }
-  } else if (patch.role === 'member' && adminSnap?.exists()) {
-    batch.delete(doc(db, 'admins', userId));
-  }
-
   try {
-    await batch.commit();
+    await updateDoc(userRef, profileUpdates);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `user_profiles/${userId}`);
   }
+
+  if (Object.keys(publicUpdates).length > 1) {
+    await updateDoc(publicRef, publicUpdates).catch(() => null);
+  }
+  if (enforcedRole === 'member') {
+    await deleteDoc(doc(db, 'admins', userId)).catch(() => null);
+  }
+
   await writeAuditLog('UPDATE_USER', 'user', userId, `Updated member ${existing.fullName || userId}`);
   const fresh = await getDoc(userRef);
-  return { user: mapUserDocToAppUser(userId, fresh.data() || existing) };
+  return { user: mapUserDocToAppUser(userId, fresh.data() || { ...existing, ...profileUpdates }) };
 }
 
 export async function adminApproveAllPending(): Promise<{ approvedCount: number }> {
