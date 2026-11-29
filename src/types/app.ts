@@ -155,6 +155,7 @@ export interface ChannelInfo {
   channelName: string;
   channelLogo: string;
   channelUrl: string;
+  subscriberCount?: number;
 }
 
 export interface LiveStatusResponse {

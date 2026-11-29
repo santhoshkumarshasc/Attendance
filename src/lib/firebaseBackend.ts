@@ -1108,6 +1108,7 @@ interface ResolvedYouTubeProfile {
   channelUrl: string;
   avatar: string;
   avatarSynced: boolean;
+  subscriberCount?: number;
 }
 
 async function resolvePublicYouTubeProfile(
@@ -1146,6 +1147,7 @@ async function resolvePublicYouTubeProfile(
   let channelUrl = '';
   let channelTitle = resolvedTitle;
   let avatarLookupKey = '';
+  let subscriberCount: number | undefined;
 
   const cleaned = raw
     .replace(/^https?:\/\/(www\.|m\.)?youtube\.com\//i, '')
@@ -1162,6 +1164,7 @@ async function resolvePublicYouTubeProfile(
   } else {
     const rawHandle = cleaned
       .replace(/^@/, '')
+      .replace(/^yt_/i, '')
       .replace(/^(c|user)\//i, '')
       .split(/[/?#]/)[0]
       .trim();
@@ -1178,32 +1181,69 @@ async function resolvePublicYouTubeProfile(
     avatarLookupKey = safeHandle;
   }
 
-  // Fetch official YouTube channel avatar (yt3.googleusercontent.com) and channel title in parallel
-  const [unavatarData, rssData] = await Promise.all([
-    avatarLookupKey
-      ? fetchJsonWithTimeout<{ url?: string }>(
-          `https://unavatar.io/youtube/${encodeURIComponent(avatarLookupKey)}?json`
-        )
-      : Promise.resolve(null),
-    channelId.startsWith('UC')
-      ? fetchJsonWithTimeout<{ status?: string; feed?: { title?: string; author?: string } }>(
-          `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(
-            `https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`
-          )}`
-        )
-      : Promise.resolve(null),
-  ]);
+  // 1. Primary live lookup via our server/Vercel /api/youtube/detect-live endpoint
+  const detectQuery = channelId.startsWith('UC')
+    ? `/api/youtube/detect-live?channelId=${encodeURIComponent(channelId)}&force=1`
+    : `/api/youtube/detect-live?channel=${encodeURIComponent(handle)}&force=1`;
 
-  if (rssData?.status === 'ok' && rssData.feed?.title?.trim()) {
-    channelTitle = rssData.feed.title.trim();
+  const liveDetect = await fetchJsonWithTimeout<YouTubeDetectionResult>(detectQuery, 7000);
+  let detectedAvatar = '';
+
+  if (liveDetect?.ok && liveDetect.channel) {
+    if (liveDetect.channel.channelId && /^UC[a-zA-Z0-9_-]{20,}$/.test(liveDetect.channel.channelId)) {
+      channelId = liveDetect.channel.channelId;
+    }
+    if (liveDetect.channel.channelName?.trim()) {
+      channelTitle = liveDetect.channel.channelName.trim();
+    }
+    if (liveDetect.channel.channelHandle?.trim()) {
+      handle = liveDetect.channel.channelHandle.trim();
+    }
+    if (liveDetect.channel.channelUrl?.trim()) {
+      channelUrl = liveDetect.channel.channelUrl.trim();
+    }
+    if (isRealYouTubeAvatarUrl(liveDetect.channel.channelLogo)) {
+      detectedAvatar = liveDetect.channel.channelLogo.trim();
+    }
+    if (
+      typeof liveDetect.channel.subscriberCount === 'number' &&
+      liveDetect.channel.subscriberCount >= 0
+    ) {
+      subscriberCount = Math.trunc(liveDetect.channel.subscriberCount);
+    }
+  }
+
+  // 2. Fallback lookup via unavatar.io / rss2json if direct live scrape did not yield avatar or title
+  if (!detectedAvatar || !channelTitle) {
+    const [unavatarData, rssData] = await Promise.all([
+      !detectedAvatar && avatarLookupKey
+        ? fetchJsonWithTimeout<{ url?: string }>(
+            `https://unavatar.io/youtube/${encodeURIComponent(avatarLookupKey)}?json`
+          )
+        : Promise.resolve(null),
+      channelId.startsWith('UC')
+        ? fetchJsonWithTimeout<{ status?: string; feed?: { title?: string; author?: string } }>(
+            `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(
+              `https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`
+            )}`
+          )
+        : Promise.resolve(null),
+    ]);
+
+    if (rssData?.status === 'ok' && rssData.feed?.title?.trim()) {
+      channelTitle = rssData.feed.title.trim();
+    }
+    if (!detectedAvatar && isRealYouTubeAvatarUrl(unavatarData?.url)) {
+      detectedAvatar = unavatarData!.url!.trim();
+    }
   }
 
   if (!channelTitle) {
     channelTitle = fallbackName || handle.replace(/^@/, '') || channelId;
   }
 
-  const avatarSynced = isRealYouTubeAvatarUrl(unavatarData?.url);
-  const avatar = avatarSynced ? unavatarData!.url!.trim() : fallbackAvatar;
+  const avatarSynced = isRealYouTubeAvatarUrl(detectedAvatar);
+  const avatar = avatarSynced ? detectedAvatar : fallbackAvatar;
 
   return {
     channelId: channelId.slice(0, 128),
@@ -1212,7 +1252,139 @@ async function resolvePublicYouTubeProfile(
     channelUrl: channelUrl.slice(0, 512),
     avatar: clampString(avatar, 2048),
     avatarSynced,
+    subscriberCount,
   };
+}
+
+async function selfHealYouTubeProfileDocs(
+  uid: string,
+  baseUser: AppUser,
+  syncedPlain: {
+    fullName: string;
+    photoUrl: string;
+    youtubeChannelId: string;
+    youtubeChannelTitle: string;
+    youtubeChannelHandle: string;
+    youtubeChannelAvatar: string;
+    youtubeChannelUrl: string;
+    youtubeSubscriberCount: number;
+  }
+): Promise<void> {
+  const current = requireSignedInUser();
+  const profileRef = doc(db, 'user_profiles', uid);
+  const publicRef = doc(db, 'public_profiles', uid);
+
+  const snap = await getDoc(profileRef).catch(() => null);
+  const existingData = snap?.exists() ? snap.data() : null;
+  const emailLower = (current.email || baseUser.email || '').toLowerCase().slice(0, 254);
+  const safeRole: UserRole = emailLower === PRIMARY_ADMIN_EMAIL ? 'admin' : 'member';
+  const safePoints =
+    typeof existingData?.points === 'number' && existingData.points >= 0
+      ? Math.trunc(existingData.points)
+      : Math.max(0, Math.trunc(baseUser.points || 0));
+  const safeStreams =
+    typeof existingData?.streamsAttended === 'number' && existingData.streamsAttended >= 0
+      ? Math.trunc(existingData.streamsAttended)
+      : 0;
+
+  await setDoc(profileRef, {
+    uid,
+    email: emailLower,
+    fullName: syncedPlain.fullName,
+    photoUrl: syncedPlain.photoUrl,
+    rollNumber: clampString(existingData?.rollNumber ?? baseUser.rollNumber ?? '', 32),
+    registerNumber: clampString(existingData?.registerNumber ?? baseUser.registerNumber ?? '', 32),
+    status: 'approved' as UserStatus,
+    role: safeRole,
+    points: safePoints,
+    streamsAttended: safeStreams,
+    lastAttendedVideoId: clampString(existingData?.lastAttendedVideoId ?? '', 128),
+    bio: clampString(existingData?.bio ?? baseUser.bio ?? '', 280),
+    gamingHandle: clampString(existingData?.gamingHandle ?? baseUser.gamingHandle ?? '', 64),
+    favoriteGame: clampString(existingData?.favoriteGame ?? baseUser.favoriteGame ?? '', 64),
+    squadTag: clampString(existingData?.squadTag ?? baseUser.squadTag ?? '', 32),
+    discordTag: clampString(existingData?.discordTag ?? baseUser.discordTag ?? '', 64),
+    cardTheme: sanitizeCardTheme(existingData?.cardTheme ?? baseUser.cardTheme),
+    accentColor: sanitizeAccentColor(existingData?.accentColor ?? baseUser.accentColor),
+    avatarFrame: sanitizeAvatarFrame(existingData?.avatarFrame ?? baseUser.avatarFrame),
+    avatarShape: sanitizeAvatarShape(existingData?.avatarShape ?? baseUser.avatarShape),
+    fontStyle: sanitizeFontStyle(existingData?.fontStyle ?? baseUser.fontStyle),
+    customFontName: sanitizeCustomFontName(existingData?.customFontName ?? baseUser.customFontName),
+    bannerUrl: sanitizeExternalUrl(existingData?.bannerUrl ?? baseUser.bannerUrl, 350000),
+    bannerPreset: sanitizeBannerPreset(existingData?.bannerPreset ?? baseUser.bannerPreset),
+    cardAnimation: sanitizeCardAnimation(existingData?.cardAnimation ?? baseUser.cardAnimation),
+    customAnimationUrl: sanitizeExternalUrl(
+      existingData?.customAnimationUrl ?? baseUser.customAnimationUrl,
+      2048
+    ),
+    animationOpacity: Math.trunc(
+      sanitizeAnimationOpacity(existingData?.animationOpacity ?? baseUser.animationOpacity)
+    ),
+    nameEffect: sanitizeNameEffect(existingData?.nameEffect ?? baseUser.nameEffect),
+    statusMood: clampString(existingData?.statusMood ?? baseUser.statusMood ?? '', 48),
+    showHandlePublic: Boolean(existingData?.showHandlePublic ?? baseUser.showHandlePublic ?? true),
+    showGamePublic: Boolean(existingData?.showGamePublic ?? baseUser.showGamePublic ?? true),
+    youtubeChannelId: syncedPlain.youtubeChannelId,
+    youtubeChannelTitle: syncedPlain.youtubeChannelTitle,
+    youtubeChannelHandle: syncedPlain.youtubeChannelHandle,
+    youtubeChannelAvatar: syncedPlain.youtubeChannelAvatar,
+    youtubeChannelUrl: syncedPlain.youtubeChannelUrl,
+    youtubeSubscriberCount: syncedPlain.youtubeSubscriberCount,
+    registeredAt: clampString(
+      existingData?.registeredAt ?? baseUser.registeredAt ?? new Date().toISOString(),
+      64
+    ),
+    createdAt:
+      existingData?.createdAt instanceof Timestamp ? existingData.createdAt : serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  await setDoc(publicRef, {
+    memberId: uid,
+    isPublic: true,
+    fullName: syncedPlain.fullName,
+    photoUrl: syncedPlain.photoUrl,
+    gamingHandle:
+      (existingData?.showHandlePublic ?? baseUser.showHandlePublic ?? true)
+        ? clampString(existingData?.gamingHandle ?? baseUser.gamingHandle ?? '', 64)
+        : '',
+    favoriteGame:
+      (existingData?.showGamePublic ?? baseUser.showGamePublic ?? true)
+        ? clampString(existingData?.favoriteGame ?? baseUser.favoriteGame ?? '', 64)
+        : '',
+    squadTag: clampString(existingData?.squadTag ?? baseUser.squadTag ?? '', 32),
+    bio: clampString(existingData?.bio ?? baseUser.bio ?? '', 280),
+    cardTheme: sanitizeCardTheme(existingData?.cardTheme ?? baseUser.cardTheme),
+    accentColor: sanitizeAccentColor(existingData?.accentColor ?? baseUser.accentColor),
+    avatarFrame: sanitizeAvatarFrame(existingData?.avatarFrame ?? baseUser.avatarFrame),
+    avatarShape: sanitizeAvatarShape(existingData?.avatarShape ?? baseUser.avatarShape),
+    fontStyle: sanitizeFontStyle(existingData?.fontStyle ?? baseUser.fontStyle),
+    customFontName: sanitizeCustomFontName(existingData?.customFontName ?? baseUser.customFontName),
+    bannerUrl: sanitizeExternalUrl(existingData?.bannerUrl ?? baseUser.bannerUrl, 350000),
+    bannerPreset: sanitizeBannerPreset(existingData?.bannerPreset ?? baseUser.bannerPreset),
+    cardAnimation: sanitizeCardAnimation(existingData?.cardAnimation ?? baseUser.cardAnimation),
+    customAnimationUrl: sanitizeExternalUrl(
+      existingData?.customAnimationUrl ?? baseUser.customAnimationUrl,
+      2048
+    ),
+    animationOpacity: Math.trunc(
+      sanitizeAnimationOpacity(existingData?.animationOpacity ?? baseUser.animationOpacity)
+    ),
+    nameEffect: sanitizeNameEffect(existingData?.nameEffect ?? baseUser.nameEffect),
+    statusMood: clampString(existingData?.statusMood ?? baseUser.statusMood ?? '', 48),
+    youtubeChannelId: syncedPlain.youtubeChannelId,
+    youtubeChannelTitle: syncedPlain.youtubeChannelTitle,
+    youtubeChannelHandle: syncedPlain.youtubeChannelHandle,
+    youtubeChannelAvatar: syncedPlain.youtubeChannelAvatar,
+    youtubeChannelUrl: syncedPlain.youtubeChannelUrl,
+    youtubeSubscriberCount: syncedPlain.youtubeSubscriberCount,
+    points: safePoints,
+    streamsAttended: safeStreams,
+    lastAttendedVideoId: clampString(existingData?.lastAttendedVideoId ?? '', 128),
+    recentAttendanceDates: [],
+    status: 'approved',
+    updatedAt: serverTimestamp(),
+  }).catch(() => null);
 }
 
 export async function linkYouTubeChannelInFirestore(channelInput: string): Promise<{
@@ -1224,12 +1396,6 @@ export async function linkYouTubeChannelInFirestore(channelInput: string): Promi
   const uid = current.uid;
   const existingUser =
     cachedCurrentUser?.uid === uid ? cachedCurrentUser.user : await getOrCreateCurrentUser();
-
-  if (existingUser.youtubeChannelId) {
-    throw new Error(
-      'Your YouTube channel is already linked and locked. Use "Sync Profile from YouTube" to refresh your YouTube photo and name, or ask an admin to unlink it.'
-    );
-  }
 
   const fallbackYouTubeAvatar = isRealYouTubeAvatarUrl(existingUser.youtubeChannelAvatar)
     ? existingUser.youtubeChannelAvatar
@@ -1246,6 +1412,11 @@ export async function linkYouTubeChannelInFirestore(channelInput: string): Promi
     ? resolved.avatar
     : clampString(existingUser.photoUrl || resolved.avatar, 250000);
 
+  const nextSubCount =
+    typeof resolved.subscriberCount === 'number' && resolved.subscriberCount >= 0
+      ? Math.trunc(resolved.subscriberCount)
+      : Math.max(0, Math.trunc(existingUser.youtubeSubscriberCount || 0));
+
   const syncedPlain = {
     fullName: resolved.channelTitle,
     photoUrl: nextPhotoUrl,
@@ -1254,7 +1425,7 @@ export async function linkYouTubeChannelInFirestore(channelInput: string): Promi
     youtubeChannelHandle: resolved.handle,
     youtubeChannelAvatar: resolved.avatar,
     youtubeChannelUrl: resolved.channelUrl,
-    youtubeSubscriberCount: Math.max(0, Math.trunc(existingUser.youtubeSubscriberCount || 0)),
+    youtubeSubscriberCount: nextSubCount,
   };
 
   const syncedFields = {
@@ -1268,15 +1439,13 @@ export async function linkYouTubeChannelInFirestore(channelInput: string): Promi
   ]);
 
   if (privRes.status === 'rejected') {
-    await getOrCreateCurrentUser();
     try {
-      await updateDoc(doc(db, 'user_profiles', uid), syncedFields);
-    } catch (retryErr) {
-      handleFirestoreError(retryErr, OperationType.UPDATE, `user_profiles/${uid}`);
+      await selfHealYouTubeProfileDocs(uid, existingUser, syncedPlain);
+    } catch (healErr) {
+      handleFirestoreError(healErr, OperationType.UPDATE, `user_profiles/${uid}`);
     }
-  }
-  if (pubRes.status === 'rejected') {
-    void updateDoc(doc(db, 'public_profiles', uid), syncedFields).catch(() => null);
+  } else if (pubRes.status === 'rejected') {
+    void selfHealYouTubeProfileDocs(uid, existingUser, syncedPlain).catch(() => null);
   }
 
   const updatedUser: AppUser = { ...existingUser, ...syncedPlain };
@@ -1302,14 +1471,15 @@ export async function syncLinkedYouTubeProfileInFirestore(): Promise<{
   const existingUser =
     cachedCurrentUser?.uid === uid ? cachedCurrentUser.user : await getOrCreateCurrentUser();
 
-  if (!existingUser.youtubeChannelId) {
+  if (!existingUser.youtubeChannelId && !existingUser.youtubeChannelHandle) {
     throw new Error('Enter your YouTube @handle or channel URL first to link your profile.');
   }
 
   const lockedTarget =
-    existingUser.youtubeChannelUrl ||
     existingUser.youtubeChannelHandle ||
-    existingUser.youtubeChannelId;
+    existingUser.youtubeChannelUrl ||
+    existingUser.youtubeChannelId ||
+    '';
   const fallbackAvatar = isRealYouTubeAvatarUrl(existingUser.youtubeChannelAvatar)
     ? existingUser.youtubeChannelAvatar
     : isRealYouTubeAvatarUrl(existingUser.photoUrl)
@@ -1326,16 +1496,24 @@ export async function syncLinkedYouTubeProfileInFirestore(): Promise<{
     ? resolved.avatar
     : clampString(existingUser.photoUrl || resolved.avatar, 250000);
 
-  // Keep youtubeChannelId / youtubeChannelHandle / youtubeChannelUrl strictly unchanged (locked)
-  const syncPlain = {
+  const nextSubCount =
+    typeof resolved.subscriberCount === 'number' && resolved.subscriberCount >= 0
+      ? Math.trunc(resolved.subscriberCount)
+      : Math.max(0, Math.trunc(existingUser.youtubeSubscriberCount || 0));
+
+  const syncedPlain = {
     fullName: resolved.channelTitle,
     photoUrl: nextPhotoUrl,
+    youtubeChannelId: resolved.channelId || existingUser.youtubeChannelId || '',
     youtubeChannelTitle: resolved.channelTitle,
+    youtubeChannelHandle: resolved.handle || existingUser.youtubeChannelHandle || '',
     youtubeChannelAvatar: resolved.avatar,
+    youtubeChannelUrl: resolved.channelUrl || existingUser.youtubeChannelUrl || '',
+    youtubeSubscriberCount: nextSubCount,
   };
 
   const syncPatch = {
-    ...syncPlain,
+    ...syncedPlain,
     updatedAt: serverTimestamp(),
   };
 
@@ -1345,26 +1523,24 @@ export async function syncLinkedYouTubeProfileInFirestore(): Promise<{
   ]);
 
   if (privRes.status === 'rejected') {
-    await getOrCreateCurrentUser();
     try {
-      await updateDoc(doc(db, 'user_profiles', uid), syncPatch);
-    } catch (retryErr) {
-      handleFirestoreError(retryErr, OperationType.UPDATE, `user_profiles/${uid}`);
+      await selfHealYouTubeProfileDocs(uid, existingUser, syncedPlain);
+    } catch (healErr) {
+      handleFirestoreError(healErr, OperationType.UPDATE, `user_profiles/${uid}`);
     }
-  }
-  if (pubRes.status === 'rejected') {
-    void updateDoc(doc(db, 'public_profiles', uid), syncPatch).catch(() => null);
+  } else if (pubRes.status === 'rejected') {
+    void selfHealYouTubeProfileDocs(uid, existingUser, syncedPlain).catch(() => null);
   }
 
-  const updatedUser: AppUser = { ...existingUser, ...syncPlain };
+  const updatedUser: AppUser = { ...existingUser, ...syncedPlain };
   setCachedCurrentUser(updatedUser);
-  patchCachedPublicProfile(uid, syncPlain);
+  patchCachedPublicProfile(uid, syncedPlain);
 
   return {
     connected: true,
     message: resolved.avatarSynced
-      ? `Profile photo & name synced from YouTube (${existingUser.youtubeChannelHandle || resolved.channelTitle})!`
-      : `Profile synced from YouTube (${existingUser.youtubeChannelHandle || resolved.channelTitle}).`,
+      ? `Profile photo & name synced from YouTube (${syncedPlain.youtubeChannelHandle || resolved.channelTitle})!`
+      : `Profile synced from YouTube (${syncedPlain.youtubeChannelHandle || resolved.channelTitle}).`,
     user: updatedUser,
   };
 }

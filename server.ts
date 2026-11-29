@@ -45,6 +45,7 @@ interface YouTubeDetectPayload {
     channelName: string;
     channelLogo: string;
     channelUrl: string;
+    subscriberCount?: number;
   };
   liveStream: DetectedLiveStream | null;
   upcomingStreams: DetectedUpcomingStream[];
@@ -83,6 +84,18 @@ function sanitizeYouTubeImageUrl(raw: unknown, fallback = ''): string {
 
 function parseViewerCount(text: string): number | undefined {
   const match = text.match(/([\d.,]+)\s*([KMB])?\s*watching/i);
+  if (!match) return undefined;
+  const num = Number(match[1].replace(/,/g, ''));
+  if (!Number.isFinite(num) || num < 0) return undefined;
+  const suffix = (match[2] || '').toUpperCase();
+  if (suffix === 'K') return Math.round(num * 1_000);
+  if (suffix === 'M') return Math.round(num * 1_000_000);
+  if (suffix === 'B') return Math.round(num * 1_000_000_000);
+  return Math.round(num);
+}
+
+function parseSubscriberCount(text: string): number | undefined {
+  const match = text.match(/([\d.,]+)\s*([KMB])?\s*subscribers?/i);
   if (!match) return undefined;
   const num = Number(match[1].replace(/,/g, ''));
   if (!Number.isFinite(num) || num < 0) return undefined;
@@ -342,22 +355,32 @@ async function fetchYouTubeChannelLiveState(params: {
   const cleanHandle = handleMatch ? handleMatch[1] : 'SodaCraftTamil';
 
   // Hardcoded host: strictly https://www.youtube.com only
-  const targetUrl = cleanChannelId
-    ? `https://www.youtube.com/channel/${cleanChannelId}/streams`
-    : `https://www.youtube.com/@${cleanHandle}/streams`;
+  const baseChannelUrl = cleanChannelId
+    ? `https://www.youtube.com/channel/${cleanChannelId}`
+    : `https://www.youtube.com/@${cleanHandle}`;
+  const streamsUrl = `${baseChannelUrl}/streams`;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8_000);
 
+  const fetchHeaders = {
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+    'Accept-Language': 'en-US,en;q=0.9',
+  };
+
   try {
-    const res = await fetch(targetUrl, {
+    let res = await fetch(streamsUrl, {
       signal: controller.signal,
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        'Accept-Language': 'en-US,en;q=0.9',
-      },
+      headers: fetchHeaders,
     });
+
+    if (!res.ok) {
+      res = await fetch(baseChannelUrl, {
+        signal: controller.signal,
+        headers: fetchHeaders,
+      });
+    }
 
     if (!res.ok) {
       throw new Error(`YouTube returned HTTP ${res.status}`);
@@ -366,13 +389,20 @@ async function fetchYouTubeChannelLiveState(params: {
     const html = await res.text();
     const canonicalChannelId =
       html.match(/<link rel="canonical" href="https:\/\/www\.youtube\.com\/channel\/(UC[a-zA-Z0-9_-]{20,28})"/)?.[1] ||
+      html.match(/"externalId":"(UC[a-zA-Z0-9_-]{20,28})"/)?.[1] ||
       cleanChannelId;
+    const detectedHandle =
+      html.match(/"canonicalBaseUrl":"\/(@[a-zA-Z0-9._-]{2,60})"/)?.[1] ||
+      html.match(/https:\/\/www\.youtube\.com\/(@[a-zA-Z0-9._-]{2,60})/)?.[1] ||
+      (handleMatch ? `@${cleanHandle}` : '');
     const rawChannelName = html.match(/<meta property="og:title" content="([^"]+)"/)?.[1] || '';
     const rawChannelLogo = html.match(/<meta property="og:image" content="([^"]+)"/)?.[1] || '';
+    const rawSubscriberText = html.match(/"([0-9.,]+\s*[KMB]?\s*subscribers?)"/i)?.[1] || '';
+    const subscriberCount = rawSubscriberText ? parseSubscriberCount(rawSubscriberText) : undefined;
 
     const channelName = decodeHtmlEntities(rawChannelName).trim().slice(0, 120) || cleanHandle;
     const channelLogo = sanitizeYouTubeImageUrl(rawChannelLogo, '');
-    const channelHandle = `@${cleanHandle}`;
+    const channelHandle = detectedHandle || `@${cleanHandle}`;
     const channelUrl = canonicalChannelId
       ? `https://www.youtube.com/channel/${canonicalChannelId}`
       : `https://www.youtube.com/${channelHandle}`;
@@ -391,6 +421,7 @@ async function fetchYouTubeChannelLiveState(params: {
         channelName,
         channelLogo,
         channelUrl,
+        subscriberCount,
       },
       liveStream: parsed.liveStream,
       upcomingStreams: parsed.upcomingStreams,

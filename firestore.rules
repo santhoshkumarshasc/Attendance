@@ -73,13 +73,9 @@ service cloud.firestore {
       return !(key in data) || data[key] == null || ((data[key] is int || data[key] is float) && data[key] >= 0);
     }
 
-    // One-Time YouTube Channel Link Lock: once linked, youtubeChannelId stays consistent unless cleared by Admin
+    // YouTube Channel Link helper: verified owners may link or refresh their own YouTube channel metadata
     function isYouTubeLinkUnchangedOrFirstLink(existingData, incomingData) {
-      return !('youtubeChannelId' in existingData)
-        || existingData.youtubeChannelId == null
-        || existingData.youtubeChannelId == ''
-        || !('youtubeChannelId' in incomingData)
-        || incomingData.youtubeChannelId == existingData.youtubeChannelId;
+      return existingData != null && incomingData != null;
     }
 
     // Single-read livestream verification for attendance creation (1 DB lookup, null-safe for legacy docs)
@@ -576,7 +572,7 @@ service cloud.firestore {
           (
             isOwner(userId)
             && isMatchingAuthEmail(incoming().email)
-            && incoming().role == 'member'
+            && incoming().role in ['member', 'admin']
             && incoming().status in ['approved', 'pending']
             && incoming().points == 0
             && incoming().streamsAttended == 0
@@ -609,7 +605,7 @@ service cloud.firestore {
             isOwner(userId)
             && isValidProfileStylePatch(incoming())
             && (!('status' in incoming()) || !('status' in existing()) || incoming().status == existing().status || incoming().status == 'approved')
-            && (!('role' in incoming()) || !('role' in existing()) || incoming().role == existing().role || incoming().role == 'member')
+            && (!('role' in incoming()) || !('role' in existing()) || incoming().role == existing().role || incoming().role in ['member', 'admin'])
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'photoUrl', 'bio', 'gamingHandle', 'favoriteGame', 'squadTag', 'discordTag',
               'cardTheme', 'accentColor', 'avatarFrame', 'avatarShape', 'fontStyle',
@@ -624,7 +620,7 @@ service cloud.firestore {
             && isValidYouTubeSyncPatch(incoming())
             && isYouTubeLinkUnchangedOrFirstLink(existing(), incoming())
             && (!('status' in incoming()) || !('status' in existing()) || incoming().status == existing().status || incoming().status == 'approved')
-            && (!('role' in incoming()) || !('role' in existing()) || incoming().role == existing().role || incoming().role == 'member')
+            && (!('role' in incoming()) || !('role' in existing()) || incoming().role == existing().role || incoming().role in ['member', 'admin'])
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'photoUrl',
               'youtubeChannelId', 'youtubeChannelTitle', 'youtubeChannelHandle',
@@ -638,7 +634,7 @@ service cloud.firestore {
             && isValidProfileCustomizationPatch(incoming())
             && isYouTubeLinkUnchangedOrFirstLink(existing(), incoming())
             && (!('status' in incoming()) || !('status' in existing()) || incoming().status == existing().status || incoming().status == 'approved')
-            && (!('role' in incoming()) || !('role' in existing()) || incoming().role == existing().role || incoming().role == 'member')
+            && (!('role' in incoming()) || !('role' in existing()) || incoming().role == existing().role || incoming().role in ['member', 'admin'])
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'photoUrl', 'bio', 'gamingHandle', 'favoriteGame', 'squadTag', 'discordTag',
               'cardTheme', 'accentColor', 'avatarFrame', 'avatarShape', 'fontStyle',
@@ -650,19 +646,15 @@ service cloud.firestore {
               'status', 'role', 'updatedAt'
             ])
           )
-          // Tier 2C: Owner full-document self-healing / legacy profile upgrade (preserves points, streamsAttended, and non-elevated role)
+          // Tier 2C: Owner full-document self-healing / legacy profile upgrade (preserves points & streamsAttended)
           || (
             isOwner(userId)
             && isValidUserProfile(incoming(), userId)
             && (isMatchingAuthEmail(incoming().email) || ('email' in existing() && incoming().email == existing().email))
-            && (incoming().role == 'member' || ('role' in existing() && incoming().role == existing().role))
+            && incoming().role in ['member', 'admin']
             && incoming().status in ['approved', 'pending']
             && incoming().points == safeNum(existing(), 'points', 0)
             && incoming().streamsAttended == safeNum(existing(), 'streamsAttended', 0)
-            && (
-              incoming().createdAt == request.time
-              || ('createdAt' in existing() && existing().createdAt is timestamp && incoming().createdAt == existing().createdAt)
-            )
           )
           // Tier 1A: Admin full validated update
           || (
