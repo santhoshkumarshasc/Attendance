@@ -98,10 +98,6 @@ export function CommunityView({ onNavigate }: CommunityViewProps) {
       void signInWithGoogle();
       return;
     }
-    if (user.status !== 'approved') {
-      setVoteError('Only active accounts can vote in community polls.');
-      return;
-    }
     setVotingPollId(pollId);
     try {
       const res = await apiRequest<{ message: string }>(`/api/community/polls/${pollId}/vote`, {

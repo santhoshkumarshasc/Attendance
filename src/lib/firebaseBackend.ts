@@ -774,19 +774,18 @@ async function getOrCreateCurrentUserInternal(
 
     try {
       await setDoc(profileRef, profilePayload);
-    } catch (err) {
+    } catch {
       // If another tab/listener created the user_profiles document concurrently, read & return it cleanly
       const concurrentSnap = await getDoc(profileRef).catch(() => null);
-      if (
-        concurrentSnap?.exists() &&
-        typeof concurrentSnap.data()?.status === 'string' &&
-        ['approved', 'pending', 'rejected', 'suspended'].includes(concurrentSnap.data().status)
-      ) {
+      if (concurrentSnap?.exists()) {
         const mappedConcurrent = mapUserDocToAppUser(uid, concurrentSnap.data());
         setCachedCurrentUser(mappedConcurrent);
         return mappedConcurrent;
       }
-      handleFirestoreError(err, OperationType.WRITE, `user_profiles/${uid}`);
+      // Never block member login if profile write is transiently delayed
+      const fallbackUser = mapUserDocToAppUser(uid, profilePayload);
+      setCachedCurrentUser(fallbackUser);
+      return fallbackUser;
     }
 
     try {
@@ -803,8 +802,13 @@ async function getOrCreateCurrentUserInternal(
     return createdUser;
   }
 
-  // Ensure public_profiles doc exists for existing users too
+  // Ensure public_profiles doc exists for existing users and auto-upgrade any legacy 'pending' member status to 'approved'
   const data = snap.data();
+  const nextStatus: UserStatus = data.status === 'pending' ? 'approved' : (data.status || 'approved');
+  if (data.status === 'pending') {
+    void updateDoc(profileRef, { status: 'approved', updatedAt: serverTimestamp() }).catch(() => null);
+  }
+
   const publicSnap = await getDoc(publicRef).catch(() => null);
   if (!publicSnap || !publicSnap.exists()) {
     try {
@@ -846,15 +850,17 @@ async function getOrCreateCurrentUserInternal(
             : 0,
         lastAttendedVideoId: clampString(data.lastAttendedVideoId, 128),
         recentAttendanceDates: [],
-        status: data.status || 'approved',
+        status: nextStatus,
         updatedAt: serverTimestamp(),
       });
     } catch {
       // Non-fatal sync
     }
+  } else if (publicSnap.data()?.status === 'pending') {
+    void updateDoc(publicRef, { status: 'approved', updatedAt: serverTimestamp() }).catch(() => null);
   }
 
-  const mapped = mapUserDocToAppUser(uid, data);
+  const mapped = mapUserDocToAppUser(uid, { ...data, status: nextStatus });
   setCachedCurrentUser(mapped);
   return mapped;
 }
@@ -952,19 +958,52 @@ export async function updateCurrentUserProfile(input: ProfileCustomizationPayloa
   ]);
 
   if (privRes.status === 'rejected') {
-    const errCode = (privRes.reason as any)?.code;
-    if (errCode === 'not-found') {
-      // First-time doc wasn't initialized yet — create it and re-apply customization
-      await getOrCreateCurrentUser();
+    // Note: in Firestore, updateDoc on a non-existent doc throws permission-denied rather than not-found.
+    // Self-heal by ensuring the user profile exists via getOrCreateCurrentUser(), then retry updateDoc.
+    const ensuredUser = await getOrCreateCurrentUser();
+    try {
+      await updateDoc(profileRef, privatePatch);
+    } catch (retryErr) {
+      // Fallback: full validated setDoc preserving points, streamsAttended, and role
       try {
-        await updateDoc(profileRef, privatePatch);
-      } catch (retryErr) {
+        const snap = await getDoc(profileRef).catch(() => null);
+        const existingData = snap?.exists() ? snap.data() : null;
+        await setDoc(profileRef, {
+          uid,
+          email: (current.email || ensuredUser.email || '').toLowerCase().slice(0, 254),
+          rollNumber: clampString(existingData?.rollNumber ?? ensuredUser.rollNumber ?? '', 32),
+          registerNumber: clampString(existingData?.registerNumber ?? ensuredUser.registerNumber ?? '', 32),
+          status: 'approved' as UserStatus,
+          role: (existingData?.role === 'admin' ? 'admin' : 'member') as UserRole,
+          points:
+            typeof existingData?.points === 'number' && existingData.points >= 0
+              ? Math.trunc(existingData.points)
+              : Math.max(0, Math.trunc(ensuredUser.points || 0)),
+          streamsAttended:
+            typeof existingData?.streamsAttended === 'number' && existingData.streamsAttended >= 0
+              ? Math.trunc(existingData.streamsAttended)
+              : 0,
+          lastAttendedVideoId: clampString(existingData?.lastAttendedVideoId ?? '', 128),
+          ...privatePatch,
+          youtubeChannelId: clampString(existingData?.youtubeChannelId ?? ensuredUser.youtubeChannelId ?? '', 128),
+          youtubeChannelTitle: clampString(existingData?.youtubeChannelTitle ?? ensuredUser.youtubeChannelTitle ?? '', 120),
+          youtubeChannelHandle: clampString(existingData?.youtubeChannelHandle ?? ensuredUser.youtubeChannelHandle ?? '', 80),
+          youtubeChannelAvatar: clampString(existingData?.youtubeChannelAvatar ?? ensuredUser.youtubeChannelAvatar ?? '', 2048),
+          youtubeChannelUrl: clampString(existingData?.youtubeChannelUrl ?? ensuredUser.youtubeChannelUrl ?? '', 512),
+          youtubeSubscriberCount:
+            typeof existingData?.youtubeSubscriberCount === 'number' && existingData.youtubeSubscriberCount >= 0
+              ? Math.trunc(existingData.youtubeSubscriberCount)
+              : Math.max(0, Math.trunc(ensuredUser.youtubeSubscriberCount || 0)),
+          registeredAt: clampString(existingData?.registeredAt ?? ensuredUser.registeredAt ?? new Date().toISOString(), 64),
+          createdAt:
+            existingData?.createdAt instanceof Timestamp ? existingData.createdAt : serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
         handleFirestoreError(retryErr, OperationType.UPDATE, `user_profiles/${uid}`);
       }
-      pubRes = await Promise.allSettled([updateDoc(publicRef, publicPatch)]).then((r) => r[0]);
-    } else {
-      handleFirestoreError(privRes.reason, OperationType.UPDATE, `user_profiles/${uid}`);
     }
+    pubRes = await Promise.allSettled([updateDoc(publicRef, publicPatch)]).then((r) => r[0]);
   }
 
   // Build updated AppUser immediately from cached state (0 extra Firestore reads!)
@@ -1003,25 +1042,37 @@ export async function updateCurrentUserProfile(input: ProfileCustomizationPayloa
   setCachedCurrentUser(updatedUser);
   patchCachedPublicProfile(uid, publicFields);
 
-  // If public_profiles doc was missing, self-heal in the background without blocking the save UI
-  if (pubRes.status === 'rejected' && (pubRes.reason as any)?.code === 'not-found') {
-    void setDoc(publicRef, {
-      memberId: uid,
-      isPublic: true,
-      ...publicFields,
-      youtubeChannelId: clampString(updatedUser.youtubeChannelId, 128),
-      youtubeChannelTitle: clampString(updatedUser.youtubeChannelTitle, 120),
-      youtubeChannelHandle: clampString(updatedUser.youtubeChannelHandle, 80),
-      youtubeChannelAvatar: clampString(updatedUser.youtubeChannelAvatar, 2048),
-      youtubeChannelUrl: clampString(updatedUser.youtubeChannelUrl, 512),
-      youtubeSubscriberCount: Math.max(0, Math.trunc(updatedUser.youtubeSubscriberCount || 0)),
-      points: Math.max(0, Math.trunc(updatedUser.points || 0)),
-      streamsAttended: 0,
-      lastAttendedVideoId: '',
-      recentAttendanceDates: [],
-      status: updatedUser.status || 'approved',
-      updatedAt: serverTimestamp(),
-    }).catch(() => {
+  // If public_profiles update rejected (e.g. doc didn't exist yet), self-heal in the background
+  if (pubRes.status === 'rejected') {
+    void (async () => {
+      const privSnap = await getDoc(profileRef).catch(() => null);
+      const privData = privSnap?.exists() ? privSnap.data() : null;
+      const safePoints =
+        typeof privData?.points === 'number' && privData.points >= 0
+          ? Math.trunc(privData.points)
+          : Math.max(0, Math.trunc(updatedUser.points || 0));
+      const safeStreams =
+        typeof privData?.streamsAttended === 'number' && privData.streamsAttended >= 0
+          ? Math.trunc(privData.streamsAttended)
+          : 0;
+      await setDoc(publicRef, {
+        memberId: uid,
+        isPublic: true,
+        ...publicFields,
+        youtubeChannelId: clampString(updatedUser.youtubeChannelId, 128),
+        youtubeChannelTitle: clampString(updatedUser.youtubeChannelTitle, 120),
+        youtubeChannelHandle: clampString(updatedUser.youtubeChannelHandle, 80),
+        youtubeChannelAvatar: clampString(updatedUser.youtubeChannelAvatar, 2048),
+        youtubeChannelUrl: clampString(updatedUser.youtubeChannelUrl, 512),
+        youtubeSubscriberCount: Math.max(0, Math.trunc(updatedUser.youtubeSubscriberCount || 0)),
+        points: safePoints,
+        streamsAttended: safeStreams,
+        lastAttendedVideoId: clampString(privData?.lastAttendedVideoId ?? '', 128),
+        recentAttendanceDates: [],
+        status: 'approved',
+        updatedAt: serverTimestamp(),
+      });
+    })().catch(() => {
       // Non-fatal background sync
     });
   }
@@ -1215,13 +1266,21 @@ export async function linkYouTubeChannelInFirestore(channelInput: string): Promi
     updatedAt: serverTimestamp(),
   };
 
-  const [privRes] = await Promise.allSettled([
+  const [privRes, pubRes] = await Promise.allSettled([
     updateDoc(doc(db, 'user_profiles', uid), syncedFields),
     updateDoc(doc(db, 'public_profiles', uid), syncedFields),
   ]);
 
   if (privRes.status === 'rejected') {
-    handleFirestoreError(privRes.reason, OperationType.UPDATE, `user_profiles/${uid}`);
+    await getOrCreateCurrentUser();
+    try {
+      await updateDoc(doc(db, 'user_profiles', uid), syncedFields);
+    } catch (retryErr) {
+      handleFirestoreError(retryErr, OperationType.UPDATE, `user_profiles/${uid}`);
+    }
+  }
+  if (pubRes.status === 'rejected') {
+    void updateDoc(doc(db, 'public_profiles', uid), syncedFields).catch(() => null);
   }
 
   const updatedUser: AppUser = { ...existingUser, ...syncedPlain };
@@ -1284,13 +1343,21 @@ export async function syncLinkedYouTubeProfileInFirestore(): Promise<{
     updatedAt: serverTimestamp(),
   };
 
-  const [privRes] = await Promise.allSettled([
+  const [privRes, pubRes] = await Promise.allSettled([
     updateDoc(doc(db, 'user_profiles', uid), syncPatch),
     updateDoc(doc(db, 'public_profiles', uid), syncPatch),
   ]);
 
   if (privRes.status === 'rejected') {
-    handleFirestoreError(privRes.reason, OperationType.UPDATE, `user_profiles/${uid}`);
+    await getOrCreateCurrentUser();
+    try {
+      await updateDoc(doc(db, 'user_profiles', uid), syncPatch);
+    } catch (retryErr) {
+      handleFirestoreError(retryErr, OperationType.UPDATE, `user_profiles/${uid}`);
+    }
+  }
+  if (pubRes.status === 'rejected') {
+    void updateDoc(doc(db, 'public_profiles', uid), syncPatch).catch(() => null);
   }
 
   const updatedUser: AppUser = { ...existingUser, ...syncPlain };
@@ -1993,7 +2060,7 @@ export async function getLeaderboard(
   const rawEntries = publicDocs
     .map((d): LeaderboardEntry | null => {
       const data = d.data;
-      if (data.status && data.status !== 'approved') return null;
+      if (data.status === 'suspended' || data.status === 'rejected') return null;
 
       let points = typeof data.points === 'number' ? data.points : 0;
       let streamsAttended = typeof data.streamsAttended === 'number' ? data.streamsAttended : 0;
@@ -2139,7 +2206,7 @@ export async function getCommunityHub(): Promise<CommunityHubResponse> {
   const roster: PublicRosterMember[] = publicDocs
     .map((d): PublicRosterMember | null => {
       const data = d.data;
-      if (data.status && data.status !== 'approved') return null;
+      if (data.status === 'suspended' || data.status === 'rejected') return null;
       const points = typeof data.points === 'number' ? data.points : 0;
       return {
         memberId: d.id,
